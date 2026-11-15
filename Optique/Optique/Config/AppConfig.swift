@@ -7,12 +7,12 @@ enum AppConfig {
     // MARK: - Features
     /// Master switch for Optique+: the reading limit, the paywall sheet and the subscription
     /// section in Réglages.
-    static let paywallEnabled = true
+    static let paywallEnabled = false
     /// Topics a free reader can open per day before the reading limit.
     static let freeStoriesPerDay = 5
     /// Comments are stored on the device only, so every reader sees an empty thread. Hidden until
     /// there is a backend; flip to `true` to bring the section and the sheet back.
-    static let commentsEnabled = true
+    static let commentsEnabled = false
     /// Opening a story without a written summary used to ask the server to write one. The free Gemini
     /// tier allows ~20 requests a day, so summaries are now written ahead of time by the hourly refresh
     /// (and the cards fall back to each side's headlines until then).
