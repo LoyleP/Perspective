@@ -6,6 +6,8 @@ import SwiftUI
 final class PillsScroll {
     var y: CGFloat = 0
     var height: CGFloat = 0
+    /// Bumped to send the page on screen back to the top.
+    var toTop = 0
 }
 
 /// Pills pinned to the top of paging content that scroll away with it instead of staying stuck.
@@ -54,8 +56,13 @@ final class PageProgress {
 
 extension View {
     /// Put on each page's vertical ScrollView: leaves room for the pills and reports the scroll while current.
+    @ViewBuilder
     func scrollsAwayPills(isCurrent: Bool) -> some View {
-        modifier(ScrollAwayPillsPage(isCurrent: isCurrent))
+        if #available(iOS 18.0, *) {
+            modifier(ScrollAwayPillsPage(isCurrent: isCurrent)).modifier(ScrollsToTop(isCurrent: isCurrent))
+        } else {
+            modifier(ScrollAwayPillsPage(isCurrent: isCurrent))
+        }
     }
 
     /// Reports the horizontal scroll position in pages (iOS 18+; before that nothing is reported and the pill
@@ -105,5 +112,21 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct ScrollsToTop: ViewModifier {
+    @Environment(PillsScroll.self) private var model
+    let isCurrent: Bool
+    @State private var position = ScrollPosition()
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onChange(of: model.toTop) { _, _ in
+                guard isCurrent else { return }
+                withAnimation(.surface) { position.scrollTo(edge: .top) }
+            }
     }
 }

@@ -46,11 +46,16 @@ struct FeedView: View {
         .overlay {
             if search.isActive {
                 FeedSearchContent(search: search)
-                    .transition(.opacity)
+                    .transaction { $0.animation = nil }
             }
         }
         .overlay(alignment: .top) {
-            FeedHeader(search: search) { showsProfile = true }
+            FeedHeader(
+                search: search,
+                topicTitle: current == .tout ? "Pour toi" : current.rawValue,
+                topicIcon: current == .tout ? nil : current.lucideIcon,
+                scroll: pillsScroll
+            ) { showsProfile = true }
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: $showsProfile) { ProfileView() }
@@ -99,9 +104,6 @@ private struct FeedTopicPage: View {
     /// The latest edition of the Brief, shown above the lead story on À la une.
     @State private var edition: Edition?
     @State private var playing: Edition?
-    /// The story chosen in the Brief: pushed once the player has closed.
-    @State private var storyFromBrief: Story?
-    @State private var pendingBriefStory: Story?
     @AppStorage("lastSeenEdition") private var lastSeenEdition = ""
     private let notificationManager = NotificationManager.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -130,12 +132,7 @@ private struct FeedTopicPage: View {
             if topic == .tout { edition = await StoryRepository.shared.fetchLatestEdition() }
         }
         .shrinksTabBarOnScroll()
-        .fullScreenCover(item: $playing, onDismiss: {
-            if let story = pendingBriefStory { pendingBriefStory = nil; storyFromBrief = story }
-        }) { edition in
-            EditionPlayerView(edition: edition) { pendingBriefStory = $0 }
-        }
-        .navigationDestination(item: $storyFromBrief) { StoryDetailView(story: $0) }
+        .fullScreenCover(item: $playing) { EditionPlayerView(edition: $0) }
         .task {
             if topic == .tout { edition = await StoryRepository.shared.fetchLatestEdition() }
         }

@@ -53,6 +53,7 @@ struct LawsView: View {
     @State private var position: LawFilter? = .all
     @State private var pageProgress: CGFloat?
     @State private var pillsScroll = PillsScroll()
+    @State private var search = FeedSearchState(key: "recentLawSearches")
     var isActive = true
 
     private static let refreshInterval: Duration = .seconds(300)
@@ -81,7 +82,12 @@ struct LawsView: View {
             .trackingPageProgress { pageProgress = $0 }
         }
         .background(AppColors.Adaptive.background.ignoresSafeArea())
-        .appHeaderToolbar()
+        .searchTakeover(search, placeholder: "Rechercher un texte") {
+            LawSearchContent(search: search, laws: viewModel.laws) { law in
+                search.remember(search.text)
+                selected = law
+            }
+        }
         .navigationDestination(item: $selected) { law in
             LawDetailView(law: law)
         }
@@ -195,6 +201,43 @@ private struct LawsFilterPage: View {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Search over the laws: the recent searches, then the texts that match what is typed (by title or by who filed
+/// them, ignoring case and accents).
+private struct LawSearchContent: View {
+    @Bindable var search: FeedSearchState
+    let laws: [Law]
+    let onSelect: (Law) -> Void
+
+    private var query: String { search.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var matches: [Law] {
+        laws.filter { law in
+            [law.title, law.shortTitle, law.plainTitle, law.authorName]
+                .contains { $0?.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+    }
+
+    var body: some View {
+        SearchTakeoverPage(search: search, hint: "Cherchez un texte par son titre ou par qui l'a déposé.") {
+            EmptyView()
+        } results: {
+            if matches.isEmpty {
+                ContentUnavailableView.search(text: query)
+                    .padding(.top, AppSpacing.xxl)
+            } else {
+                LazyVStack(spacing: AppSpacing.s) {
+                    ForEach(matches) { law in
+                        Button { onSelect(law) } label: { LawRow(law: law) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, AppSpacing.m)
+                .padding(.bottom, AppSpacing.xxl)
             }
         }
     }

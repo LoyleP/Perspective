@@ -12,18 +12,27 @@ struct EditionCard: View {
     var body: some View {
         Button(action: onOpen) {
             ZStack(alignment: .leading) {
-                Color(hex: "0A0A0A")
-                bloom
-                HStack(alignment: .bottom, spacing: AppSpacing.m) {
+                HStack(alignment: .center, spacing: AppSpacing.m) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("BRIEF · \(edition.dateLabel)")
-                            .typeStyle(.label)
-                            .tracking(1.2)
+                        Text(edition.dateLabel.lowercased().prefix(1).uppercased() + edition.dateLabel.lowercased().dropFirst())
+                            .typeStyle(.meta)
                             .foregroundStyle(Color.white.opacity(0.7))
                             .lineLimit(1)
-                        Text(edition.slot.title)
-                            .typeStyle(.headline)
-                            .foregroundStyle(Color.white)
+                        HStack(spacing: AppSpacing.s) {
+                            Text(edition.slot.title)
+                                .typeStyle(.headline)
+                                .foregroundStyle(Color.white)
+                            if !isNew {
+                                Text("Lu")
+                                    .typeStyle(.metaMedium)
+                                    .foregroundStyle(Color.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.white.opacity(0.2), in: Capsule())
+                                    // The headline font sits low in its line, so centre on the capitals, not the line.
+                                    .offset(y: 2)
+                            }
+                        }
                         Text("\(edition.stories.count) sujets · \(edition.readingMinutes) min de lecture")
                             .typeStyle(.meta)
                             .foregroundStyle(Color.white.opacity(0.7))
@@ -40,20 +49,8 @@ struct EditionCard: View {
                 .padding(AppSpacing.m)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 148)
-            .overlay(alignment: .topTrailing) {
-                if isNew {
-                    Text("NOUVEAU")
-                        .typeStyle(.label)
-                        .tracking(1)
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.white, in: Capsule())
-                        .padding(AppSpacing.m)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.xl))
+            .background { ZStack { Color(hex: "0A0A0A"); bloom } }
+                        .clipShape(RoundedRectangle(cornerRadius: AppRadius.xl))
             .contentShape(RoundedRectangle(cornerRadius: AppRadius.xl))
         }
         .buttonStyle(CardPressStyle())
@@ -62,10 +59,13 @@ struct EditionCard: View {
 
     /// The spectrum colours, blurred into the corners: the same bloom as the launch screen and the paywall.
     private var bloom: some View {
-        ZStack {
-            RadialGradient(colors: [PoliticalLean.gauche.spectrumColor.opacity(0.5), .clear], center: .topLeading, startRadius: 0, endRadius: 190)
-            RadialGradient(colors: [PoliticalLean.droite.spectrumColor.opacity(0.5), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 200)
-            RadialGradient(colors: [PoliticalLean.centre.spectrumColor.opacity(0.3), .clear], center: UnitPoint(x: 0.45, y: 1.1), startRadius: 0, endRadius: 140)
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: Motion.isReduced)) { context in
+            let t = Motion.isReduced ? 0 : context.date.timeIntervalSinceReferenceDate * 1.6
+            ZStack {
+                RadialGradient(colors: [PoliticalLean.gauche.spectrumColor.opacity(0.5), .clear], center: UnitPoint(x: 0.1 + 0.25 * sin(t / 3.1), y: 0.1 + 0.4 * cos(t / 4.3)), startRadius: 0, endRadius: 190)
+                RadialGradient(colors: [PoliticalLean.droite.spectrumColor.opacity(0.5), .clear], center: UnitPoint(x: 0.9 + 0.25 * cos(t / 3.7), y: 0.9 + 0.4 * sin(t / 2.9)), startRadius: 0, endRadius: 200)
+                RadialGradient(colors: [PoliticalLean.centre.spectrumColor.opacity(0.3), .clear], center: UnitPoint(x: 0.5 + 0.4 * sin(t / 3.4), y: 1.0 + 0.3 * cos(t / 2.6)), startRadius: 0, endRadius: 140)
+            }
         }
         .allowsHitTesting(false)
     }
