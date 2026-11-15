@@ -7,22 +7,28 @@ final class FeedSearchState {
     var text = ""
     private(set) var recents: [String]
 
-    private static let key = "recentSearches"
+    private let key: String
 
-    init() {
-        recents = (UserDefaults.standard.string(forKey: Self.key) ?? "").split(separator: "\n").map(String.init)
+    init(key: String = "recentSearches") {
+        self.key = key
+        recents = (UserDefaults.standard.string(forKey: key) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    /// Reads the list again: another search page may have added to it since.
+    func reload() {
+        recents = (UserDefaults.standard.string(forKey: key) ?? "").split(separator: "\n").map(String.init)
     }
 
     func remember(_ query: String) {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard q.count >= 2 else { return }
         recents = Array(([q] + recents.filter { $0.caseInsensitiveCompare(q) != .orderedSame }).prefix(6))
-        UserDefaults.standard.set(recents.joined(separator: "\n"), forKey: Self.key)
+        UserDefaults.standard.set(recents.joined(separator: "\n"), forKey: key)
     }
 
     func clearRecents() {
         recents = []
-        UserDefaults.standard.removeObject(forKey: Self.key)
+        UserDefaults.standard.removeObject(forKey: key)
     }
 }
 
@@ -32,6 +38,11 @@ final class FeedSearchState {
 /// step aside, "Annuler" slides in) and shrinks back.
 struct FeedHeader: View {
     @Bindable var search: FeedSearchState
+    /// The topic on screen and how far its page has scrolled: once the pills have left, the topic shows up here.
+    var topicTitle: String = ""
+    var topicIcon: String?
+    var scroll: PillsScroll?
+    var placeholder = "Rechercher un sujet"
     let onProfile: () -> Void
 
     @FocusState private var focused: Bool
@@ -64,6 +75,12 @@ struct FeedHeader: View {
                 .scaleEffect(active ? 0.92 : 1)
                 .allowsHitTesting(!active)
 
+                if let scroll, !topicTitle.isEmpty {
+                    HeaderTopicPill(title: topicTitle, icon: topicIcon, scroll: scroll)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .opacity(active ? 0 : 1)
+                }
+
                 // Annuler
                 HStack {
                     Spacer()
@@ -88,7 +105,7 @@ struct FeedHeader: View {
                 HStack(spacing: AppSpacing.s) {
                     LucideIcon("search", size: 18)
                         .foregroundStyle(active ? AppColors.Adaptive.textMeta : AppColors.Adaptive.textPrimary)
-                    TextField("Rechercher un sujet", text: $search.text)
+                    TextField(placeholder, text: $search.text)
                         .focused($focused)
                         .submitLabel(.search)
                         .onSubmit { search.remember(search.text) }
@@ -152,12 +169,13 @@ extension View {
 struct GlassSearchField: View {
     @Binding var text: String
     var focus: FocusState<Bool>.Binding
+    var placeholder = "Rechercher un sujet"
 
     var body: some View {
         HStack(spacing: AppSpacing.s) {
             LucideIcon("search", size: 18)
                 .foregroundStyle(AppColors.Adaptive.textMeta)
-            TextField("Rechercher un sujet", text: $text)
+            TextField(placeholder, text: $text)
                 .focused(focus)
                 .submitLabel(.search)
                 .typeStyle(.ui)
@@ -194,9 +212,98 @@ struct GlassCloseButton: View {
     }
 }
 
-// MARK: - Page under the field
+// MARK: - The shared search takeover
 
-/// Themes, recent searches and the most covered stories; headline results while typing.
+/// The page that covers a screen while its search is open, the same on every screen: the recent searches, then what
+/// the screen offers while the field is empty (`suggestions`), and what matches once something is typed (`results`).
+struct SearchTakeoverPage<Suggestions: View, Results: View>: View {
+    @Bindable var search: FeedSearchState
+    /// What to say when there are no recent searches and the screen has no suggestions of its own.
+    var hint: String?
+    @ViewBuilder let suggestions: Suggestions
+    @ViewBuilder let results: Results
+
+    private var isEmpty: Bool { search.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        ScrollView {
+            if isEmpty {
+                LazyVStack(alignment: .leading, spacing: AppSpacing.xl) {
+                    RecentSearchesList(search: search, hint: hint)
+                    suggestions
+                }
+                .padding(.top, AppSpacing.m)
+                .padding(.bottom, AppSpacing.xxl)
+            } else {
+                results
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 52) }
+        .background(AppColors.Adaptive.background.ignoresSafeArea())
+    }
+}
+
+/// A screen with its own pinned search bar (Explorer, Lois): a glass field and, while searching, the round cross. The
+/// bar floats over the page, and the takeover covers the page while the field is focused or holds text.
+struct SearchTakeover<Page: View>: ViewModifier {
+    @Bindable var search: FeedSearchState
+    let placeholder: String
+    /// Changes when something asks for the field to open, with the keyboard (the Explorer tab button).
+    var focusToken = 0
+    let page: Page
+
+    @FocusState private var focused: Bool
+    private var active: Bool { focused || !search.text.isEmpty }
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 44) }
+            .overlay {
+                if active { page }
+            }
+            .overlay(alignment: .top) { bar }
+            .transaction(value: active) { $0.animation = nil }
+            .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: focusToken) { _, _ in focused = true }
+            .onChange(of: focused) { _, now in
+                if now { search.reload() } else { search.remember(search.text) }
+            }
+    }
+
+    private var bar: some View {
+        HStack(spacing: AppSpacing.s) {
+            GlassSearchField(text: $search.text, focus: $focused, placeholder: placeholder)
+                .onSubmit { search.remember(search.text) }
+            if active {
+                GlassCloseButton {
+                    search.text = ""
+                    focused = false
+                }
+                .transition(.pop)
+            }
+        }
+        .animation(.morph, value: active)
+        .padding(.horizontal, AppSpacing.m)
+        .frame(height: 44)
+    }
+}
+
+extension View {
+    func searchTakeover<Page: View>(
+        _ search: FeedSearchState,
+        placeholder: String,
+        focusToken: Int = 0,
+        @ViewBuilder page: () -> Page
+    ) -> some View {
+        modifier(SearchTakeover(search: search, placeholder: placeholder, focusToken: focusToken, page: page()))
+    }
+}
+
+// MARK: - Stories
+
+/// Search over the stories (home and Explorer): the recent searches, the themes and the most covered stories, then
+/// headline results while typing.
 struct FeedSearchContent: View {
     @Bindable var search: FeedSearchState
 
@@ -208,16 +315,11 @@ struct FeedSearchContent: View {
     }
 
     var body: some View {
-        ScrollView {
-            if viewModel.trimmedQuery.isEmpty {
-                idle
-            } else {
-                results
-            }
+        SearchTakeoverPage(search: search, hint: nil) {
+            suggestions
+        } results: {
+            results
         }
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 52) }
-        .background(AppColors.Adaptive.background.ignoresSafeArea())
         .onChange(of: search.text, initial: true) { _, new in viewModel.searchText = new }
         .task(id: search.text) {
             try? await Task.sleep(for: .milliseconds(300))
@@ -227,59 +329,30 @@ struct FeedSearchContent: View {
         .task { await viewModel.load() }
     }
 
-    // MARK: Idle
-
-    private var idle: some View {
-        LazyVStack(alignment: .leading, spacing: AppSpacing.xl) {
-            if !search.recents.isEmpty {
-                VStack(alignment: .leading, spacing: AppSpacing.s) {
-                    SectionHeader(title: "Récentes", actionTitle: "Effacer") { search.clearRecents() }
-                    ForEach(search.recents, id: \.self) { query in
-                        Button { search.text = query } label: {
-                            HStack(spacing: AppSpacing.st) {
-                                LucideIcon("clock", size: 16)
-                                    .foregroundStyle(AppColors.Adaptive.textMeta)
-                                Text(query)
-                                    .typeStyle(.ui)
-                                    .foregroundStyle(AppColors.Adaptive.textPrimary)
-                                Spacer()
-                            }
-                            .frame(height: 40)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+    @ViewBuilder
+    private var suggestions: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.m) {
+            SectionHeader(title: "Thèmes")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                ForEach(StoryTopic.selectable) { topic in
+                    NavigationLink(value: topic) { ThemeTile(topic: topic) }
+                        .buttonStyle(CardPressStyle())
                 }
-                .padding(.horizontal, AppSpacing.m)
             }
+        }
+        .padding(.horizontal, AppSpacing.m)
 
-            VStack(alignment: .leading, spacing: AppSpacing.m) {
-                SectionHeader(title: "Thèmes")
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
-                    ForEach(StoryTopic.selectable) { topic in
-                        NavigationLink(value: topic) { ThemeTile(topic: topic) }
-                            .buttonStyle(CardPressStyle())
-                    }
+        if !trending.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionHeader(title: "Les plus couverts", subtitle: "Ce que tout le monde reprend")
+                    .padding(.bottom, AppSpacing.xs)
+                ForEach(trending) { story in
+                    storyLink(story)
                 }
             }
             .padding(.horizontal, AppSpacing.m)
-
-            if !trending.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    SectionHeader(title: "Les plus couverts", subtitle: "Ce que tout le monde reprend")
-                        .padding(.bottom, AppSpacing.xs)
-                    ForEach(trending) { story in
-                        storyLink(story)
-                    }
-                }
-                .padding(.horizontal, AppSpacing.m)
-            }
         }
-        .padding(.top, AppSpacing.m)
-        .padding(.bottom, AppSpacing.xxl)
     }
-
-    // MARK: Results
 
     @ViewBuilder
     private var results: some View {
@@ -311,5 +384,76 @@ struct FeedSearchContent: View {
             StoryRow(story: story)
         }
         .buttonStyle(CardPressStyle())
+    }
+}
+
+/// The selected pill, repeated at the centre of the header. It arrives as the pills under the header scroll away.
+private struct HeaderTopicPill: View {
+    let title: String
+    let icon: String?
+    let scroll: PillsScroll
+
+    private var shown: Double {
+        guard scroll.height > 0 else { return 0 }
+        let scrolled = min(max(scroll.y, 0), scroll.height)
+        return Double(min(max((scrolled - scroll.height * 0.3) / (scroll.height * 0.5), 0), 1))
+    }
+
+    var body: some View {
+        Button { scroll.toTop += 1 } label: {
+            HStack(spacing: 5) {
+                if let icon { LucideIcon(icon, size: 14) }
+                Text(title).typeStyle(.metaMedium)
+            }
+            .foregroundStyle(AppColors.Adaptive.background)
+            .padding(.leading, icon == nil ? 12 : 9)
+            .padding(.trailing, 12)
+            .frame(height: 32)
+            .background(AppColors.Adaptive.textPrimary, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(shown > 0.5)
+        .accessibilityLabel("\(title), revenir en haut")
+        .opacity(shown)
+        .offset(y: (1 - shown) * 8)
+        .animation(.fade, value: title)
+    }
+}
+
+
+/// The recent searches, listed under a search field while it is open and empty.
+struct RecentSearchesList: View {
+    @Bindable var search: FeedSearchState
+    var hint: String?
+
+    var body: some View {
+        if search.recents.isEmpty {
+            if let hint {
+                Text(hint)
+                    .typeStyle(.body)
+                    .foregroundStyle(AppColors.Adaptive.textMeta)
+                    .padding(.horizontal, AppSpacing.m)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: AppSpacing.s) {
+                SectionHeader(title: "Récentes", actionTitle: "Effacer") { search.clearRecents() }
+                ForEach(search.recents, id: \.self) { recent in
+                    Button { search.text = recent } label: {
+                        HStack(spacing: AppSpacing.st) {
+                            LucideIcon("clock", size: 16)
+                                .foregroundStyle(AppColors.Adaptive.textMeta)
+                            Text(recent)
+                                .typeStyle(.ui)
+                                .foregroundStyle(AppColors.Adaptive.textPrimary)
+                            Spacer()
+                        }
+                        .frame(height: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, AppSpacing.m)
+        }
     }
 }

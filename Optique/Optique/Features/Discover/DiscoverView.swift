@@ -8,7 +8,7 @@ struct DiscoverView: View {
     /// Changes when the Explorer tab button is tapped: opens the search field and the keyboard.
     var focusToken = 0
 
-    @FocusState private var searchFocused: Bool
+    @State private var search = FeedSearchState()
     @State private var viewModel = DiscoverViewModel()
     @State private var showAllSources = false
     @AppStorage("preferredTopics") private var preferredTopicsRaw = ""
@@ -16,27 +16,15 @@ struct DiscoverView: View {
 
     var body: some View {
         ScrollView {
-            if viewModel.trimmedQuery.isEmpty {
-                idleContent
-            } else {
-                searchResults
-            }
+            idleContent
         }
         .shrinksTabBarOnScroll()
-        // Room for the pinned search bar, which floats over the page like the home header.
-        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 44) }
         .background(AppColors.Adaptive.background.ignoresSafeArea())
-        .overlay(alignment: .top) { searchBar }
-        .toolbar(.hidden, for: .navigationBar)
-        .onChange(of: focusToken) { _, _ in searchFocused = true }
-        .onChange(of: searchText, initial: true) { _, text in
-            viewModel.searchText = text
+        .searchTakeover(search, placeholder: "Rechercher un sujet", focusToken: focusToken) {
+            FeedSearchContent(search: search)
         }
-        .task(id: searchText) {
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            await viewModel.search()
-        }
+        .onChange(of: searchText, initial: true) { _, text in search.text = text }
+        .onChange(of: search.text) { _, text in searchText = text }
         .refreshable { await viewModel.refresh() }
         .navigationDestination(for: Story.self) { story in
             StoryDetailView(story: story)
@@ -48,24 +36,6 @@ struct DiscoverView: View {
             SourcesView()
         }
         .task { await viewModel.load() }
-    }
-
-    /// Pinned at the top exactly like the home header's search: a glass field and, while typing, the round cross.
-    private var searchBar: some View {
-        let active = searchFocused || !searchText.isEmpty
-        return HStack(spacing: AppSpacing.s) {
-            GlassSearchField(text: $searchText, focus: $searchFocused)
-            if active {
-                GlassCloseButton {
-                    searchText = ""
-                    searchFocused = false
-                }
-                .transition(.pop)
-            }
-        }
-        .animation(.morph, value: active)
-        .padding(.horizontal, AppSpacing.m)
-        .frame(height: 44)
     }
 
     // MARK: - Idle
@@ -175,31 +145,6 @@ struct DiscoverView: View {
     }
 
     // MARK: - Search
-
-    @ViewBuilder
-    private var searchResults: some View {
-        if viewModel.searchResults.isEmpty {
-            if viewModel.isSearching || viewModel.trimmedQuery.count < 2 {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, AppSpacing.xxl)
-            } else {
-                ContentUnavailableView.search(text: viewModel.trimmedQuery)
-                    .padding(.top, AppSpacing.xxl)
-            }
-        } else {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(viewModel.searchResults) { story in
-                    NavigationLink(value: story) {
-                        StoryRow(story: story)
-                            .zoomSource(id: story.id, in: transition)
-                    }
-                    .buttonStyle(CardPressStyle())
-                }
-            }
-            .padding(.horizontal, AppSpacing.m)
-        }
-    }
 }
 
 // MARK: - Theme tile

@@ -5,10 +5,11 @@ import SwiftUI
 /// comes in with the motion system's `enter`, one after the other, and leaves with `exit`.
 struct EditionPlayerView: View {
     let edition: Edition
-    /// Opens a story's page: the player closes and the story is pushed on the feed.
-    var onOpenStory: (Story) -> Void = { _ in }
-
+    /// The story opened from a slide: pushed from the right on top of the Brief, so back returns to it.
+    @State private var openedStory: Story?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("editionSound") private var soundOn = true
     /// The slide on screen, or the one being settled on once the finger lifts.
     @State private var index = 0
     /// How far the finger has pulled the slides sideways.
@@ -19,7 +20,23 @@ struct EditionPlayerView: View {
     // A pager of its own rather than a paging ScrollView: every slide is built up front (no blank frame while a lazy
     // slide loads), sits exactly one screen apart (nothing peeks in from the sides), and the slide being reached is
     // known the moment the finger lifts, so its content starts coming in while it slides into place.
+    private var soundActive: Bool { soundOn && openedStory == nil }
+
     var body: some View {
+        NavigationStack {
+            player
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(item: $openedStory) { StoryDetailView(story: $0) }
+        }
+        .preferredColorScheme(openedStory == nil ? .dark : .light)
+    }
+
+    private func close() {
+        SlideSound.shared.stop(instant: true)
+        dismiss()
+    }
+
+    private var player: some View {
         GeometryReader { geo in
             let width = geo.size.width
             let top = geo.safeAreaInsets.top
@@ -51,9 +68,16 @@ struct EditionPlayerView: View {
             .ignoresSafeArea()
         }
         .background(Color.black.ignoresSafeArea())
-        .preferredColorScheme(.dark)
         .statusBarHidden(false)
         .sensoryFeedback(.selection, trigger: index)
+        .onChange(of: index, initial: true) { _, _ in SlideSound.shared.enter() }
+        .onChange(of: soundActive, initial: true) { _, on in
+            if on { SlideSound.shared.start(instant: true) } else { SlideSound.shared.stop(instant: true) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { SlideSound.shared.stop() } else if soundActive { SlideSound.shared.start() }
+        }
+        .onDisappear { SlideSound.shared.stop(instant: true) }
         .task {
             // Photos are fetched before their slide is reached, so none arrives empty.
             for story in edition.stories {
@@ -102,11 +126,10 @@ struct EditionPlayerView: View {
             IntroPage(edition: edition, top: top, bottom: bottom, isCurrent: self.index == index)
         } else if index <= edition.stories.count {
             StoryPage(story: edition.stories[index - 1], top: top, bottom: bottom, isCurrent: self.index == index) {
-                onOpenStory(edition.stories[index - 1])
-                dismiss()
+                openedStory = edition.stories[index - 1]
             }
         } else {
-            OutroPage(edition: edition, top: top, bottom: bottom, isCurrent: self.index == index) { dismiss() }
+            OutroPage(edition: edition, top: top, bottom: bottom, isCurrent: self.index == index) { close() }
         }
     }
 
@@ -129,7 +152,15 @@ struct EditionPlayerView: View {
 
             HStack {
                 Spacer()
-                Button { dismiss() } label: {
+                Button { soundOn.toggle() } label: {
+                    Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(soundOn ? "Couper le son" : "Activer le son")
+                Button { close() } label: {
                     LucideIcon("x", size: 20)
                         .foregroundStyle(Color.white)
                         .frame(width: 44, height: 44)
@@ -202,17 +233,20 @@ private struct Reveal: ViewModifier {
     let shown: Bool
     /// Elements sharing a slide come in one after another, in this order.
     var order = 0
+    /// When set, the exact time in seconds after the slide settles, instead of `order`.
+    var at: Double?
 
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
             .offset(y: shown || Motion.isReduced ? 0 : 8)
-            .animation(shown ? .easeOut(duration: Motion.moderate).delay(Motion.delay(0.5) + Motion.stagger(order, step: 0.12)) : .exit, value: shown)
+            .animation(shown ? .easeOut(duration: Motion.moderate).delay(at.map(Motion.delay) ?? (Motion.delay(0.5) + Motion.stagger(order, step: 0.12))) : .exit, value: shown)
     }
 }
 
 private extension View {
     func reveal(_ shown: Bool, order: Int = 0) -> some View { modifier(Reveal(shown: shown, order: order)) }
+    func reveal(_ shown: Bool, at seconds: Double) -> some View { modifier(Reveal(shown: shown, at: seconds)) }
 }
 
 // MARK: - Opening card
@@ -274,7 +308,10 @@ private struct IntroPage: View {
             Kicker("\(edition.stories.count) SUJETS · \(edition.readingMinutes) MIN DE LECTURE")
                 .reveal(shown)
         }
-        .onChange(of: isCurrent, initial: true) { _, now in shown = now }
+        .onChange(of: isCurrent, initial: true) { _, now in
+            shown = now
+            if now { SlideSound.shared.cue([.title(at: Motion.delay(0.5))]) }
+        }
         .padding(.horizontal, 24)
         .padding(.top, top + 56)
         .padding(.bottom, bottom + 28)
@@ -292,13 +329,15 @@ private struct StoryPage: View {
     let onOpen: () -> Void
 
     @State private var shown = false
+    /// The photo starts 1.4 times too big and settles to its size when the slide comes in.
+    @State private var zoomed = true
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Color(hex: "111113")
             // The photo fills the slide behind everything and fades into black under the text.
             Color.clear
-                .overlay { RemoteImage(url: story.leadImageURL, tint: nil, maxPixel: 1400, topic: story.placeholderTopic, alternates: story.imageAlternates, iconInset: top + 70) }
+                .overlay { RemoteImage(url: story.leadImageURL, tint: nil, maxPixel: 1400, topic: story.placeholderTopic, alternates: story.imageAlternates, iconInset: top + 70).scaleEffect(zoomed ? 1.4 : 1).offset(x: zoomed ? 14 : 0, y: zoomed ? -10 : 0) }
                 .clipped()
             LinearGradient(
                 stops: [
@@ -311,10 +350,35 @@ private struct StoryPage: View {
             )
             content
         }
-        .onChange(of: isCurrent, initial: true) { _, now in shown = now }
+        .onChange(of: isCurrent, initial: true) { _, now in
+            shown = now
+            if now {
+                SlideSound.shared.cue(cues)
+                // An exponential ease-out: quick to leave the start, then a long, soft settle, with a slight drift.
+                withAnimation(Motion.isReduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 1.3)) { zoomed = false }
+            } else {
+                // Back to big only once the slide has left the screen, so nothing jumps while it slides away.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if !shown { zoomed = true }
+                }
+            }
+        }
     }
 
-    /// Headline, the written points, then who covers it, with the share button.
+    /// The title comes in first, then each point after a short pause, then the coverage.
+    private var bullets: [String] { Array(story.bullets.prefix(3)) }
+    private func bulletTime(_ index: Int) -> Double { 0.55 + 0.22 * Double(index) }
+    private var coverageTime: Double { 0.55 + 0.22 * Double(bullets.count) + 0.05 }
+
+    /// A note for each of them, at the moment it appears.
+    private var cues: [SlideSound.Cue] {
+        [SlideSound.Cue.title(at: Motion.delay(0.3))]
+            + bullets.indices.flatMap { SlideSound.Cue.bullet($0, at: Motion.delay(bulletTime($0))) }
+            + SlideSound.Cue.coverage(at: Motion.delay(coverageTime))
+    }
+
+    /// Headline, the written points, then who covers it, with the buttons.
     private var content: some View {
         VStack(alignment: .leading, spacing: AppSpacing.l) {
             Spacer(minLength: 0)
@@ -322,10 +386,10 @@ private struct StoryPage: View {
                 .typeStyle(.display)
                 .foregroundStyle(Color.white)
                 .fixedSize(horizontal: false, vertical: true)
-                .reveal(shown)
+                .reveal(shown, at: 0.3)
 
             VStack(alignment: .leading, spacing: AppSpacing.s) {
-                ForEach(Array(story.bullets.prefix(3).enumerated()), id: \.offset) { _, bullet in
+                ForEach(Array(bullets.enumerated()), id: \.offset) { index, bullet in
                     HStack(alignment: .firstTextBaseline, spacing: AppSpacing.s) {
                         Circle().fill(Ink.faint).frame(width: 5, height: 5)
                             .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 5 }
@@ -334,12 +398,12 @@ private struct StoryPage: View {
                             .foregroundStyle(Ink.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .reveal(shown, order: 1)
+                    .reveal(shown, at: bulletTime(index))
                 }
             }
 
             coverage
-                .reveal(shown, order: 2)
+                .reveal(shown, at: coverageTime)
 
             HStack(spacing: AppSpacing.s) {
                 Button(action: onOpen) {
@@ -362,7 +426,6 @@ private struct StoryPage: View {
                     }
                 }
             }
-            .reveal(shown, order: 2)
         }
         .padding(.horizontal, 24)
         .padding(.top, top + 90)
@@ -456,6 +519,9 @@ private struct OutroPage: View {
         .padding(.top, top + 56)
         .padding(.bottom, bottom + 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: isCurrent, initial: true) { _, now in shown = now }
+        .onChange(of: isCurrent, initial: true) { _, now in
+            shown = now
+            if now { SlideSound.shared.cue([.title(at: Motion.delay(0.5))]) }
+        }
     }
 }

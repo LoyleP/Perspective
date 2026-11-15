@@ -115,7 +115,8 @@ struct PillTabs<Item: Hashable & Identifiable>: View {
                                     .typeStyle(.metaMedium)
                             }
                             .foregroundStyle(isSelected ? AppColors.Adaptive.background : AppColors.Adaptive.textPrimary)
-                            .padding(.horizontal, 12)
+                            .padding(.leading, icon(item) == nil ? 12 : 9)
+                            .padding(.trailing, 12)
                             .frame(height: 32)
                             .contentShape(Capsule())
                         }
@@ -203,8 +204,8 @@ struct TopicPills: View {
         PillTabs(
             items: topics,
             selection: $selection,
-            title: { $0 == .tout ? "À la une" : $0.rawValue },
-            icon: { $0.lucideIcon },
+            title: { $0 == .tout ? "Pour toi" : $0.rawValue },
+            icon: { $0 == .tout ? nil : $0.lucideIcon },
             progress: tracker?.value ?? progress
         )
     }
