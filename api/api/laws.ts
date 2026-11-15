@@ -30,7 +30,7 @@ export async function GET(request: Request): Promise<Response> {
         laws: rows.map((l) => ({ ...l, upcoming: upcoming(l.steps, l.title) })),
       },
       200,
-      "public, s-maxage=60, stale-while-revalidate=300"
+      "public, s-maxage=1800, stale-while-revalidate=3600"
     );
   } catch (e) {
     console.error(e);

@@ -18,7 +18,7 @@ export async function GET(request: Request): Promise<Response> {
       ? await storiesWithArticles("s.id = ANY($1::uuid[])", [law.story_ids], "ORDER BY s.last_updated_at DESC")
       : [];
     const { story_ids, ...rest } = law;
-    return json({ ...rest, upcoming: upcoming(law.steps, law.title), stories }, 200, "public, s-maxage=60");
+    return json({ ...rest, upcoming: upcoming(law.steps, law.title), stories }, 200, "public, s-maxage=1800, stale-while-revalidate=3600");
   } catch (e) {
     console.error(e);
     return err("law failed");
