@@ -35,7 +35,7 @@ export async function GET(request: Request): Promise<Response> {
       params,
       "ORDER BY s.last_updated_at DESC, s.id ASC LIMIT $1 OFFSET $2"
     );
-    return json(stories, 200, "public, s-maxage=60, stale-while-revalidate=300");
+    return json(stories, 200, "public, s-maxage=1800, stale-while-revalidate=3600");
   } catch (e) {
     console.error(e);
     return err("feed failed");
