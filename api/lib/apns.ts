@@ -29,10 +29,35 @@ const b64url = (input: Buffer | string) =>
 // so one token is reused for 40 minutes across warm invocations.
 let cachedJWT: { token: string; at: number } | null = null;
 
+/**
+ * Rebuilds a clean PEM from whatever was pasted into the env var: with the BEGIN/END lines or without, real or
+ * literal backslash-n line breaks, line breaks turned into spaces, wrapping quotes.
+ */
+export function normalizeKey(raw: string): string {
+  const body = raw
+    .replace(/\\n/g, "\n")
+    .replace(/-----(BEGIN|END)[A-Z ]*-----/g, "")
+    .replace(/["'\s]/g, "");
+  const lines = body.match(/.{1,64}/g) ?? [];
+  return `-----BEGIN PRIVATE KEY-----\n${lines.join("\n")}\n-----END PRIVATE KEY-----\n`;
+}
+
+/** Tells whether a push could be signed, without sending one (for /api/health?apns=1). */
+export function apnsSelfCheck(): { configured: boolean; keyOk: boolean; error?: string } {
+  if (!apnsConfigured()) return { configured: false, keyOk: false };
+  try {
+    cachedJWT = null;
+    providerToken();
+    return { configured: true, keyOk: true };
+  } catch (e) {
+    return { configured: true, keyOk: false, error: String(e instanceof Error ? e.message : e).slice(0, 120) };
+  }
+}
+
 function providerToken(): string {
   const now = Math.floor(Date.now() / 1000);
   if (cachedJWT && now - cachedJWT.at < 40 * 60) return cachedJWT.token;
-  const keyPem = (process.env.APNS_KEY ?? "").replace(/\\n/g, "\n");
+  const keyPem = normalizeKey(process.env.APNS_KEY ?? "");
   const header = b64url(JSON.stringify({ alg: "ES256", kid: process.env.APNS_KEY_ID }));
   const claims = b64url(JSON.stringify({ iss: process.env.APNS_TEAM_ID, iat: now }));
   const signature = sign("sha256", Buffer.from(`${header}.${claims}`), {
