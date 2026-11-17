@@ -25,6 +25,8 @@ final class StoreManager {
     nonisolated(unsafe) private var updateListenerTask: Task<Void, Error>?
 
     init() {
+        // No Optique+ in this version: nothing to load or listen for.
+        guard AppConfig.paywallEnabled else { return }
         updateListenerTask = listenForTransactions()
         Task {
             await loadProducts()
