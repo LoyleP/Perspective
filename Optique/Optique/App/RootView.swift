@@ -69,6 +69,12 @@ struct RootView: View {
         return latestAlertAt.timeIntervalSince1970 > lastSeenAlertsAt
     }
 
+    /// The bar is for the four main pages: it leaves as soon as a page is pushed on the current tab, and for the keyboard
+    /// or a reader that asks for it.
+    private var barHidden: Bool {
+        tabBarState.isHidden || keyboardVisible || tabBarState.coveredTabs.contains(selectedTab)
+    }
+
     private var tabs: some View {
         ZStack {
             Color.clear
@@ -78,10 +84,10 @@ struct RootView: View {
                         .onChange(of: geo.safeAreaInsets.bottom) { _, new in bottomSafeInset = new }
                 })
                 .ignoresSafeArea(edges: [])
-            tab(0) { NavigationStack { FeedView().background(NavControllerReader(tab: 0, registry: navRegistry)) } }
-            tab(3) { NavigationStack { LawsView(isActive: selectedTab == 3).background(NavControllerReader(tab: 3, registry: navRegistry)) } }
-            tab(1) { NavigationStack { DiscoverView(searchText: $discoverSearchText, focusToken: searchFocusToken).background(NavControllerReader(tab: 1, registry: navRegistry)) } }
-            tab(2) { NavigationStack { AlertesView(isActive: selectedTab == 2).background(NavControllerReader(tab: 2, registry: navRegistry)) } }
+            tab(0) { NavigationStack { FeedView().background(NavControllerReader(tab: 0, registry: navRegistry)).background(RootPresenceReader(tab: 0, state: tabBarState)) } }
+            tab(3) { NavigationStack { LawsView(isActive: selectedTab == 3).background(NavControllerReader(tab: 3, registry: navRegistry)).background(RootPresenceReader(tab: 3, state: tabBarState)) } }
+            tab(1) { NavigationStack { DiscoverView(searchText: $discoverSearchText, focusToken: searchFocusToken).background(NavControllerReader(tab: 1, registry: navRegistry)).background(RootPresenceReader(tab: 1, state: tabBarState)) } }
+            tab(2) { NavigationStack { AlertesView(isActive: selectedTab == 2).background(NavControllerReader(tab: 2, registry: navRegistry)).background(RootPresenceReader(tab: 2, state: tabBarState)) } }
         }
         .overlay(alignment: .bottom) {
             FloatingTabBar(
@@ -98,12 +104,11 @@ struct RootView: View {
             .ignoresSafeArea(.keyboard)
             .ignoresSafeArea(.container, edges: .bottom)
             .scaleEffect(tabBarState.isCompact ? 0.82 : 1, anchor: .bottom)
-            .offset(y: tabBarState.isHidden || keyboardVisible ? 160 : 0)
-            .animation(.layout, value: tabBarState.isHidden)
-            .animation(.layout, value: keyboardVisible)
+            .offset(y: barHidden ? 160 : 0)
+            .animation(.layout, value: barHidden)
             .animation(.layout, value: tabBarState.isCompact)
-            .opacity(tabBarState.isHidden || keyboardVisible ? 0 : 1)
-            .allowsHitTesting(!tabBarState.isHidden && !keyboardVisible)
+            .opacity(barHidden ? 0 : 1)
+            .allowsHitTesting(!barHidden)
         }
         .tint(AppColors.Brand.accent)
         // Must come before the .environment calls: the debug menu sheet reads those objects,

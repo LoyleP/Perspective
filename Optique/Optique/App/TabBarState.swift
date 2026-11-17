@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// Lets a pushed screen (the article reader) hide the floating tab bar while it is on screen.
+/// The floating tab bar's state. It shows on the four main pages only: a pushed screen (anything one level or more
+/// below a tab's first page) hides it, and an article reader or the comments sheet can hide it on their own.
 @MainActor
 @Observable
 final class TabBarState {
     var isHidden = false
+    /// Tabs whose first page is covered by a page pushed on top of it.
+    var coveredTabs: Set<Int> = []
     /// Scrolling down shrinks the bar; scrolling back up restores it.
     var isCompact = false
 }
@@ -57,17 +60,44 @@ extension EnvironmentValues {
 }
 
 private struct TabBarClearanceModifier: ViewModifier {
-    @Environment(\.tabBarState) private var tabBar
-    @Environment(\.tabBarClearance) private var clearance
-
-    func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear.frame(height: tabBar.isHidden ? 0 : clearance)
-        }
-    }
+    func body(content: Content) -> some View { content }
 }
 
 extension View {
-    /// Pushed pages don't inherit the tab's bottom inset, so they leave room for the floating bar themselves.
+    /// Pushed pages hide the floating bar, so they leave no room for it (kept so every page can still ask for it).
     func tabBarClearance() -> some View { modifier(TabBarClearanceModifier()) }
+}
+
+/// Reports whether a tab's first page is on screen. UIKit calls `viewWillDisappear` on it when a page is pushed on top
+/// and `viewWillAppear` when that page goes away (also when an interactive swipe-back starts or is cancelled), so the
+/// tab bar can follow the navigation without every screen having to say anything.
+struct RootPresenceReader: UIViewControllerRepresentable {
+    let tab: Int
+    let state: TabBarState
+
+    func makeUIViewController(context: Context) -> Controller { Controller(tab: tab, state: state) }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController {
+        let tabID: Int
+        let state: TabBarState
+
+        init(tab: Int, state: TabBarState) {
+            self.tabID = tab
+            self.state = state
+            super.init(nibName: nil, bundle: nil)
+            view.isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            state.coveredTabs.remove(tabID)
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            state.coveredTabs.insert(tabID)
+        }
+    }
 }

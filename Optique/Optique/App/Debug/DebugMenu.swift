@@ -93,6 +93,7 @@ private struct DebugMenuView: View {
     @AppStorage(Fixtures.fixturesKey) private var useFixtures = false
     @AppStorage(Fixtures.stateKey) private var forcedState = "normal"
     @AppStorage(DebugRoute.textSizeKey) private var textSize = ""
+    @AppStorage(Seance.debugKey) private var seanceMode = ""
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = true
     @AppStorage("lastSeenAlertsAt") private var lastSeenAlertsAt: Double = 0
     @AppStorage("notificationsEnabled") private var notificationsEnabled = false
@@ -174,6 +175,14 @@ private struct DebugMenuView: View {
                 Text("Système").tag("")
                 ForEach(DebugRoute.textSizeNames, id: \.self) { Text($0).tag($0) }
             }
+            Picker("Séance (Lois)", selection: $seanceMode) {
+                Text("Réelle (serveur)").tag("")
+                Text("Aucune").tag("none")
+                Text("À venir").tag("upcoming")
+                Text("En direct (votes en continu)").tag("live")
+                Text("Terminée").tag("done")
+            }
+            .onChange(of: seanceMode) { _, _ in NotificationCenter.default.post(name: Seance.debugChanged, object: nil) }
             Button("Recharger l'app avec ces réglages") {
                 DebugMenu.reloadApp()
                 dismiss()

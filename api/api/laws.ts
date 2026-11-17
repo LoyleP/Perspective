@@ -1,6 +1,7 @@
 import { waitUntil } from "@vercel/functions";
 import { err, json, pool } from "../lib/db.js";
 import { syncLaws, upcoming } from "../lib/laws.js";
+import { currentSeance } from "../lib/seance.js";
 
 const LAW_COLS = `uid, title, short_title, plain_title, why_it_matters, kind, status, state, accelerated, deposited_at, last_act_at,
   steps, summary, cardinality(story_ids) AS story_count, senat_url, author_name, author_photo`;
@@ -8,6 +9,15 @@ const LAW_COLS = `uid, title, short_title, plain_title, why_it_matters, kind, st
 /** Laws in the "Lois" tab, most recent activity first. `?sync=full` runs the daily full sync (cron). */
 export async function GET(request: Request): Promise<Response> {
   const q = new URL(request.url).searchParams;
+  // The sitting card at the top of Lois: cached for 30 s, so it costs one run per 30 s however many people look.
+  if (q.has("seance")) {
+    try {
+      return json({ seance: await currentSeance() }, 200, "public, s-maxage=30, stale-while-revalidate=60");
+    } catch (e) {
+      console.error(e);
+      return err("seance failed");
+    }
+  }
   if (q.get("sync") === "full") {
     try {
       return json(await syncLaws({ full: true }));

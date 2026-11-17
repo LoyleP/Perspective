@@ -17,6 +17,18 @@ final class LawRepository: Sendable {
         }
     }
 
+    /// The sitting card at the top of Lois. Nil when there is nothing to show, or when the answer is too old to
+    /// be trusted (an offline phone must not keep saying "en direct").
+    func fetchSeance() async -> Seance? {
+#if DEBUG
+        if !Seance.debugMode.isEmpty { return Seance.mock(Seance.debugMode) }
+#endif
+        guard let response: SeanceResponse = try? await APIClient.shared.get("laws", query: ["seance": "1"]),
+              let seance = response.seance,
+              Date().timeIntervalSince(seance.updatedAt) < 600 else { return nil }
+        return seance
+    }
+
     func cachedLaws() async -> LawsPage? { await APIClient.shared.cached("laws") }
 
     func cachedLaw(uid: String) async -> Law? { await APIClient.shared.cached("law", query: ["uid": uid]) }

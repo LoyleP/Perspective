@@ -40,6 +40,7 @@ Two caveats. The Material easing-and-duration values are from a system Google no
 | `enter` | 0.40 s | spring, no bounce | Something arriving | Free-topics badge, lock banner, staged content on the paywall and onboarding |
 | `exit` | 0.20 s | ease in | Something leaving for good | Debug toast clearing |
 | `surface` | 0.45 s | spring, no bounce | A large surface moving | Comments sheet, onboarding step change |
+| `message` | 0.38 s | spring, 15 % bounce | A message arriving in a live channel: it rises 14 pt and grows from 86 %, anchored on its tail corner, while fading in. Only scale, offset and opacity change, so text never reflows. Already-present messages do not animate. A fade with Reduce Motion | Séance canal (a new vote) |
 | `emphasis` | 0.50 s | spring, 22 % bounce | The few moments meant to be noticed | Coverage tip, onboarding source arc and alert preview, profile dominant lean |
 | `data` | 0.70 s | spring, no bounce | Figures and bars settling on a value | Profile counters, free-topics meter |
 | `fade` | 0.20 s | ease out | Opacity or colour alone | Onboarding "Passer", source list loading |
@@ -50,7 +51,7 @@ Why these durations: travel distance sets duration. A press moves a few points (
 
 - **Springs move, curves fade.** Anything that changes position or size uses a spring role. Opacity and colour use `fade`. Exits use `exit`.
 - **Exits are faster than entrances.** The reader has already decided; do not make them watch.
-- **Bounce is rare.** Only `emphasis` bounces visibly, and only on first-run or one-time moments.
+- **Bounce is rare.** `emphasis` bounces visibly, `message` lightly, and only on first-run or one-time moments.
 - **Stagger is short.** `Motion.stagger(index)` adds 0.05 s per item by default and never delays the last item by more than 0.4 s.
 - **Transitions come in two shapes.** `.rise` (up from below with a fade) and `.pop` (grows from 80 % with a fade). Navigation uses the system push and zoom.
 - **Haptics pair with selection, not with movement.** A selection tick accompanies `select`; nothing else vibrates by default.
