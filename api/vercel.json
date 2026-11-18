@@ -13,7 +13,7 @@
   "crons": [
     {
       "path": "/api/refresh-stories?h=am",
-      "schedule": "30 5 * * *"
+      "schedule": "30 7 * * *"
     },
     {
       "path": "/api/refresh-stories?h=pm",

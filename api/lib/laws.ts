@@ -8,7 +8,8 @@ import { pool } from "./db.js";
 const API = "https://parlement.tricoteuses.fr";
 const LEGISLATURE = 17;
 const FULL_WINDOW_DAYS = 120;      // a full sync looks at dossiers active in the last 4 months
-const MIN_SYNC_INTERVAL = "10 minutes";
+// The source is refreshed about once a day, so asking more often than every couple of hours finds nothing new.
+const MIN_SYNC_INTERVAL = "2 hours";
 const STORY_WINDOW_DAYS = 45;
 const MAX_STORIES_PER_LAW = 6;
 /** Summed rarity (IDF) of the shared words: two words seen in under ~0.5 % of stories each. */
@@ -268,7 +269,7 @@ async function listDossiers(since: string) {
 }
 
 /**
- * Brings the laws table up to date. Incremental runs (at most every 10 minutes, triggered by the
+ * Brings the laws table up to date. Incremental runs (at most every 2 hours, triggered by the
  * app) only look at dossiers with a recent act; a full run (daily) re-selects everything active.
  */
 export async function syncLaws({ full = false } = {}): Promise<{ skipped?: boolean; updated: number }> {
@@ -288,12 +289,22 @@ export async function syncLaws({ full = false } = {}): Promise<{ skipped?: boole
 
   const [dossiers, stories] = await Promise.all([listDossiers(since), recentStories()]);
 
+  // A dossier that has not moved in a week and has not changed since we stored it is not downloaded again: its
+  // history cannot have changed. (Story links are refreshed for every law further down.)
+  const { rows: stored } = await pool.query("SELECT uid, title, last_act_at, jsonb_array_length(steps) AS steps FROM laws");
+  const storedByUid = new Map(stored.map((r) => [r.uid, r]));
+  const quietSince = Date.now() - 7 * 86400 * 1000;
+
   let updated = 0;
   for (const d of dossiers) {
     if (isTreaty(d.titre)) continue;
     const storyIds = matchStories(d.titre, stories);
     const keep = d.typeInitiative === "Projet de loi" || storyIds.length > 0;
     if (!keep) continue;
+    const before = storedByUid.get(d.uid);
+    const lastAct = new Date(d.dateDernierActe).getTime();
+    if (before && before.steps > 0 && before.title === d.titre && lastAct < quietSince
+        && new Date(before.last_act_at).getTime() === lastAct) continue;
     const [actes, votes, author] = await Promise.all([
       tric("/actesLegislatifs/json", { dossierRefUid: d.uid, perPage: 300 }),
       fetchVotes(d.uid),
