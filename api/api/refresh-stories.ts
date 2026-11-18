@@ -4,80 +4,19 @@ import { topicTags } from "../lib/topics.js";
 import { writeBriefs } from "../lib/briefs.js";
 import { buildEditionIfDue } from "../lib/editions.js";
 import { sendPendingPush } from "../lib/push.js";
+import {
+  bestStory, centroid, clusterDocs, entities, medoid, nameVocabulary, strayArticles, Vectorizer,
+  type ClusterDoc, type StoryProfile, type Vec,
+} from "../lib/clustering.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const TFIDF_THRESHOLD = 0.28;
-const NER_THRESHOLD = 2;
-// Entity-driven links also require a minimum text similarity, so a single
-// shared person (e.g. a spokesperson quoted across unrelated subjects) cannot
-// bridge two different stories via Union-Find transitive chaining.
-const NER_LINK_MIN_SIMILARITY = 0.12;
-// A very high text similarity alone is enough to link two articles, even
-// without shared title entities.
-const STRONG_TFIDF_THRESHOLD = 0.45;
-const CROSS_CYCLE_NER_THRESHOLD = 3;
-const MIN_CLUSTER_SIZE = 2;
+// Articles still without a story are reconsidered while they are this recent.
 const WINDOW_HOURS = 72;
-// Keep cross-cycle merge aligned with the refresh cadence (every 48h). A wider
-// window scans many prior runs' stories, inflating spurious entity overlaps.
+// Stories that moved this recently can take new articles, and are checked for articles that do not belong.
 const CROSS_CYCLE_HOURS = 48;
 const BATCH_SIZE = 50;
 const MAX_ARTICLES_PER_RUN = 4000;
-// A lone article joins an existing recent story when its text is this similar to the story's
-// headlines (and they share at least one entity).
-const SINGLETON_ATTACH_SIMILARITY = 0.33;
-
-const FRENCH_STOPWORDS = new Set([
-  "le", "la", "les", "un", "une", "des", "de", "du", "et", "ou", "mais",
-  "donc", "or", "ni", "car", "ce", "cette", "ces", "cet", "mon", "ton",
-  "son", "notre", "votre", "leur", "mes", "tes", "ses", "nos", "vos",
-  "leurs", "je", "tu", "il", "elle", "on", "nous", "vous", "ils", "elles",
-  "me", "te", "se", "lui", "leur", "y", "en", "dans", "sur", "sous",
-  "avec", "sans", "pour", "par", "vers", "chez", "contre", "entre",
-  "pendant", "selon", "malgré", "depuis", "avant", "après", "plus",
-  "moins", "très", "trop", "assez", "peu",
-]);
-
-// English stopwords — English sources contribute coverage volume, but their
-// common function words must be filtered so TF-IDF reflects topical content,
-// not grammar. (Words < 3 chars like "a", "of", "to" are already dropped.)
-const ENGLISH_STOPWORDS = new Set([
-  "the", "and", "for", "are", "but", "not", "you", "all", "any", "can",
-  "had", "her", "was", "one", "our", "out", "has", "him", "his", "how",
-  "its", "may", "new", "now", "old", "see", "two", "way", "who", "did",
-  "get", "got", "let", "put", "say", "she", "too", "use", "that", "this",
-  "with", "have", "from", "they", "will", "would", "there", "their",
-  "what", "about", "which", "when", "make", "like", "time", "just",
-  "into", "over", "also", "after", "before", "than", "then", "them",
-  "these", "those", "been", "more", "most", "some", "such", "only",
-  "other", "could", "should", "where", "while", "says", "said", "amid",
-]);
-
-// Combined stopword filter applied during tokenization (language-agnostic).
-const STOPWORDS = new Set([...FRENCH_STOPWORDS, ...ENGLISH_STOPWORDS]);
-
-// Generic capitalized words that are too common to identify a story.
-// Normalized (lowercased, accents stripped) to match extractEntities output.
-const ENTITY_STOPWORDS = new Set([
-  // Geography — appears across unrelated subjects
-  "france", "paris", "europe", "europeenne", "francais", "francaise",
-  "national", "nationale", "republique", "etat", "ville", "region",
-  "monde", "pays", "gouvernement", "assemblee", "senat",
-  // Time / sentence-initial common words
-  "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
-  "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet",
-  "aout", "septembre", "octobre", "novembre", "decembre",
-  // Frequent title-initial words that get capitalized by position, not meaning
-  "le", "la", "les", "un", "une", "des", "ce", "cette", "apres", "avant",
-  "comment", "pourquoi", "quand", "video", "direct", "live", "exclusif",
-  // English equivalents — generic geo + title-initial words
-  "the", "this", "how", "why", "what", "when", "watch", "breaking",
-  "world", "news", "live", "update", "updates", "opinion", "exclusive",
-  "us", "usa", "uk", "europe", "european", "national", "state", "city",
-]);
-
-const MIN_ENTITY_LENGTH = 3;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -98,23 +37,6 @@ interface RawArticle {
   published_at: string;
   fetched_at: string;
   story_id: string | null;
-}
-
-interface ClusterArticle {
-  id: string;
-  title: string;
-  summary: string | null;
-  published_at: string;
-  source_id: string;
-}
-
-interface TFIDFVector {
-  [token: string]: number;
-}
-
-interface Cluster {
-  articles: ClusterArticle[];
-  entities: Set<string>;
 }
 
 // ── RSS Parsing ───────────────────────────────────────────────────────────────
@@ -254,170 +176,6 @@ function parseRSS(xml: string, sourceId: string): RawArticle[] {
     });
   }
   return out;
-}
-
-// ── NLP Utilities ─────────────────────────────────────────────────────────────
-
-function normalize(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-}
-
-function tokenize(text: string): string[] {
-  const normalized = normalize(text);
-  return normalized
-    .split(/\s+/)
-    .map((token) => token.replace(/[^a-z]/g, ""))
-    .filter((token) => token.length >= 3 && !STOPWORDS.has(token));
-}
-
-function extractEntities(title: string): string[] {
-  const words = title.split(/\s+/);
-  const entities: string[] = [];
-
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    const cleaned = word.replace(/[^a-zA-ZÀ-ÿ]/g, "");
-    const normalized = normalize(cleaned);
-
-    // Acronyms: ALL-CAPS, but require >= 3 chars to avoid noise like "LE", "RT".
-    const isAcronym =
-      cleaned.length >= MIN_ENTITY_LENGTH && cleaned === cleaned.toUpperCase();
-    // Proper nouns: capitalized but NOT sentence-initial (i > 0), so title-case
-    // first words aren't mistaken for entities.
-    const isProperNoun =
-      i > 0 &&
-      cleaned.length >= MIN_ENTITY_LENGTH &&
-      /^[A-ZÀ-Ÿ]/.test(cleaned);
-
-    if (!isAcronym && !isProperNoun) continue;
-    if (ENTITY_STOPWORDS.has(normalized)) continue;
-
-    entities.push(normalized);
-  }
-
-  return [...new Set(entities)];
-}
-
-function computeTFIDF(
-  articles: ClusterArticle[]
-): Map<string, TFIDFVector> {
-  const vectors = new Map<string, TFIDFVector>();
-  const docFrequency = new Map<string, number>();
-  const totalDocs = articles.length;
-
-  for (const article of articles) {
-    const text = article.title + " " + (article.summary || "");
-    const tokens = new Set(tokenize(text));
-    for (const token of tokens) {
-      docFrequency.set(token, (docFrequency.get(token) || 0) + 1);
-    }
-  }
-
-  for (const article of articles) {
-    const text = article.title + " " + (article.summary || "");
-    const tokens = tokenize(text);
-    const termFreq = new Map<string, number>();
-    for (const token of tokens) {
-      termFreq.set(token, (termFreq.get(token) || 0) + 1);
-    }
-
-    const vector: TFIDFVector = {};
-    for (const [token, tf] of termFreq) {
-      const df = docFrequency.get(token) || 1;
-      const idf = Math.log(totalDocs / df);
-      vector[token] = tf * idf;
-    }
-    vectors.set(article.id, vector);
-  }
-
-  return vectors;
-}
-
-function cosineSimilarity(v1: TFIDFVector, v2: TFIDFVector): number {
-  let dotProduct = 0;
-  let norm1 = 0;
-  let norm2 = 0;
-
-  for (const [token, weight] of Object.entries(v1)) {
-    dotProduct += weight * (v2[token] || 0);
-    norm1 += weight * weight;
-  }
-
-  for (const weight of Object.values(v2)) {
-    norm2 += weight * weight;
-  }
-
-  if (norm1 === 0 || norm2 === 0) return 0;
-  return dotProduct / (Math.sqrt(norm1) * Math.sqrt(norm2));
-}
-
-function vectorNorm(v: TFIDFVector): number {
-  let sum = 0;
-  for (const w of Object.values(v)) sum += w * w;
-  return Math.sqrt(sum);
-}
-
-/** Cosine similarity with precomputed norms; iterates the smaller vector. */
-function cosineWithNorms(v1: TFIDFVector, n1: number, v2: TFIDFVector, n2: number): number {
-  if (n1 === 0 || n2 === 0) return 0;
-  // Iterate v1; the callers keep the shorter vector first when it matters.
-  let dot = 0;
-  for (const token in v1) {
-    const w = v2[token];
-    if (w) dot += v1[token] * w;
-  }
-  return dot / (n1 * n2);
-}
-
-function countSharedEntities(
-  entities1: string[],
-  entities2: string[]
-): number {
-  const set1 = new Set(entities1);
-  return entities2.filter((e) => set1.has(e)).length;
-}
-
-// ── Union-Find ────────────────────────────────────────────────────────────────
-
-class UnionFind {
-  private parent: Map<string, string>;
-
-  constructor(items: string[]) {
-    this.parent = new Map();
-    for (const item of items) {
-      this.parent.set(item, item);
-    }
-  }
-
-  find(x: string): string {
-    if (this.parent.get(x) !== x) {
-      this.parent.set(x, this.find(this.parent.get(x)!));
-    }
-    return this.parent.get(x)!;
-  }
-
-  union(x: string, y: string): void {
-    const rootX = this.find(x);
-    const rootY = this.find(y);
-    if (rootX !== rootY) {
-      this.parent.set(rootX, rootY);
-    }
-  }
-
-  getClusters(): Map<string, string[]> {
-    const clusters = new Map<string, string[]>();
-    for (const item of this.parent.keys()) {
-      const root = this.find(item);
-      if (!clusters.has(root)) {
-        clusters.set(root, []);
-      }
-      clusters.get(root)!.push(item);
-    }
-    return clusters;
-  }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -586,8 +344,11 @@ async function clusterStories(): Promise<{
   articles_assigned: number;
   singletons: number;
   attached_to_existing?: number;
+  merged_into_existing?: number;
+  detached_outliers?: number;
 }> {
   const cycleId = new Date().toISOString();
+  const recentSince = new Date(Date.now() - CROSS_CYCLE_HOURS * 60 * 60 * 1000).toISOString();
 
   const { rows: articles } = await pool.query(
     `SELECT id, title, summary, published_at, source_id FROM articles
@@ -595,228 +356,141 @@ async function clusterStories(): Promise<{
       ORDER BY published_at DESC LIMIT $2`,
     [new Date(Date.now() - WINDOW_HOURS * 60 * 60 * 1000).toISOString(), MAX_ARTICLES_PER_RUN]
   );
-  if (articles.length === 0) {
-    return {
-      articles_processed: 0,
-      valid_clusters: 0,
-      articles_assigned: 0,
-      singletons: 0,
-    };
+
+  // The articles of the stories that moved in the last two days: new articles may belong to them, and they are
+  // checked for articles that do not belong (see "outliers" below).
+  const { rows: storyArticles } = await pool.query(
+    `SELECT a.id, a.title, a.summary, a.published_at, a.source_id, a.story_id, a.is_primary
+       FROM articles a JOIN stories s ON s.id = a.story_id
+      WHERE s.last_updated_at >= $1`,
+    [recentSince]
+  );
+  if (articles.length === 0 && storyArticles.length === 0) {
+    return { articles_processed: 0, valid_clusters: 0, articles_assigned: 0, singletons: 0 };
   }
 
-  const tfidfVectors = computeTFIDF(articles);
-
-  const entitiesMap = new Map<string, string[]>();
-  for (const article of articles) {
-    entitiesMap.set(article.id, extractEntities(article.title));
-  }
-
-  const norms = new Map<string, number>();
-  for (const a of articles) norms.set(a.id, vectorNorm(tfidfVectors.get(a.id)!));
-
-  const uf = new UnionFind(articles.map((a) => a.id));
-
-  // Only articles that share a meaningful word can be similar, so each one is compared with the articles listed
-  // under its words (an inverted index) instead of with every other article. Words found in more than 5 % of the
-  // articles are left out of the index: their weight is so small they cannot make two articles similar. Checked on
-  // real feeds: the same clusters as comparing every pair, about 7 times faster.
-  const n = articles.length;
-  const vectors = articles.map((a) => tfidfVectors.get(a.id)!);
-  const vectorNorms = articles.map((a) => norms.get(a.id)!);
-  const entitySets = articles.map((a) => new Set(entitiesMap.get(a.id)!));
-  const docFrequency = new Map<string, number>();
-  for (const v of vectors) for (const token in v) docFrequency.set(token, (docFrequency.get(token) ?? 0) + 1);
-  const maxPostings = Math.max(40, n * 0.05);
-  const postings = new Map<string, number[]>();
-  vectors.forEach((v, index) => {
-    for (const token in v) {
-      if ((docFrequency.get(token) ?? 0) > maxPostings) continue;
-      let list = postings.get(token);
-      if (!list) postings.set(token, (list = []));
-      list.push(index);
-    }
+  const toDoc = (a: any): ClusterDoc => ({
+    id: a.id, title: a.title, summary: a.summary, publishedAt: new Date(a.published_at).getTime(), sourceId: a.source_id,
   });
+  const batchDocs = articles.map(toDoc);
+  const storyDocs = storyArticles.map(toDoc);
+  // One vocabulary for both, so word rarities and names mean the same thing on each side.
+  const vectorizer = new Vectorizer([...batchDocs, ...storyDocs]);
+  const known = nameVocabulary([...batchDocs, ...storyDocs].map((d) => d.title));
+  const vectors = new Map<string, Vec>();
+  const vectorOf = (id: string) => vectors.get(id)!;
+  for (const d of [...batchDocs, ...storyDocs]) vectors.set(d.id, vectorizer.vector(d));
+  const namesOf = new Map<string, string[]>();
+  for (const d of [...batchDocs, ...storyDocs]) namesOf.set(d.id, entities(d.title, known));
 
-  const lastCompared = new Int32Array(n).fill(-1);
-  for (let i = 0; i < n; i++) {
-    for (const token in vectors[i]) {
-      const list = postings.get(token);
-      if (!list) continue;
-      for (const j of list) {
-        if (j <= i || lastCompared[j] === i) continue;
-        lastCompared[j] = i;
-
-        const similarity = cosineWithNorms(vectors[i], vectorNorms[i], vectors[j], vectorNorms[j]);
-        let sharedEntities = 0;
-        for (const entity of entitySets[i]) if (entitySets[j].has(entity)) sharedEntities++;
-
-        // Link if: strong text similarity alone, OR shared entities backed by at
-        // least a weak text similarity. The similarity floor on the entity path
-        // prevents one common person/place from chaining unrelated subjects.
-        const strongText = similarity >= STRONG_TFIDF_THRESHOLD;
-        const entityBacked =
-          sharedEntities >= NER_THRESHOLD &&
-          similarity >= NER_LINK_MIN_SIMILARITY;
-        const moderateText = similarity >= TFIDF_THRESHOLD;
-
-        if (strongText || moderateText || entityBacked) {
-          uf.union(articles[i].id, articles[j].id);
-        }
-      }
-    }
+  // 1. Existing stories: drop the articles that do not belong (the old grouping chained unrelated subjects), then
+  //    describe each story by its centre, its names and when it last moved.
+  const byStory = new Map<string, any[]>();
+  for (const a of storyArticles) {
+    const list = byStory.get(a.story_id) ?? [];
+    list.push(a);
+    byStory.set(a.story_id, list);
   }
-
-  const rawClusters = uf.getClusters();
-  const validClusters: Cluster[] = [];
-  const singletonIds: string[] = [];
-
-  for (const [_, articleIds] of rawClusters) {
-    if (articleIds.length >= MIN_CLUSTER_SIZE) {
-      const clusterArticles = articles.filter((a) =>
-        articleIds.includes(a.id)
-      );
-      const allEntities = new Set<string>();
-      for (const id of articleIds) {
-        for (const entity of entitiesMap.get(id)!) {
-          allEntities.add(entity);
-        }
-      }
-      validClusters.push({ articles: clusterArticles, entities: allEntities });
-    } else {
-      singletonIds.push(...articleIds);
-    }
+  const detached: string[] = [];
+  const profiles: StoryProfile[] = [];
+  for (const [storyId, list] of byStory) {
+    const ids = list.map((a) => a.id);
+    const bad = new Set(strayArticles(list.map(toDoc), vectorizer, vectorOf));
+    // Never empty a story completely: if nothing holds together, leave it as it is.
+    const kept = bad.size < ids.length ? ids.filter((id) => !bad.has(id)) : ids;
+    if (kept.length < ids.length) detached.push(...ids.filter((id) => !kept.includes(id)));
+    const keptRows = list.filter((a) => kept.includes(a.id));
+    profiles.push({
+      id: storyId,
+      center: centroid(kept.map(vectorOf)),
+      names: new Set(kept.flatMap((id) => namesOf.get(id) ?? [])),
+      lastAt: Math.max(...keptRows.map((a) => new Date(a.published_at).getTime())),
+    });
   }
-
-  // Cross-cycle merge (72h window)
-  const { rows: recentStories } = await pool.query(
-    "SELECT id, title FROM stories WHERE last_updated_at >= $1",
-    [new Date(Date.now() - CROSS_CYCLE_HOURS * 60 * 60 * 1000).toISOString()]
-  );
-  // Sources that already have a primary article in each recent story (one primary per source).
-  const { rows: primaryRows } = await pool.query(
-    `SELECT a.story_id, a.source_id FROM articles a
-       JOIN stories s ON s.id = a.story_id
-      WHERE s.last_updated_at >= $1 AND a.is_primary`,
-    [new Date(Date.now() - CROSS_CYCLE_HOURS * 60 * 60 * 1000).toISOString()]
-  );
+  const detachedSet = new Set(detached);
   const primarySources = new Map<string, Set<string>>();
-  for (const row of primaryRows) {
-    if (!primarySources.has(row.story_id)) primarySources.set(row.story_id, new Set());
-    primarySources.get(row.story_id)!.add(row.source_id);
+  for (const a of storyArticles) {
+    if (!a.is_primary || detachedSet.has(a.id)) continue;
+    const set = primarySources.get(a.story_id) ?? new Set<string>();
+    set.add(a.source_id);
+    primarySources.set(a.story_id, set);
   }
 
-  const recentStoriesEntities = new Map<string, Set<string>>();
-  if (recentStories) {
-    for (const story of recentStories) {
-      const entities = extractEntities(story.title);
-      recentStoriesEntities.set(story.id, new Set(entities));
-    }
-  }
+  // 2. Group the new articles, with the ones just taken out of a story they did not belong to.
+  for (const a of storyArticles) if (detachedSet.has(a.id)) batchDocs.push(toDoc(a));
+  const { clusters, singletons } = clusterDocs(batchDocs, vectorizer);
+  const docById = new Map(batchDocs.map((d) => [d.id, d]));
 
   const newStoryIds: string[] = [];
-  const assignments: {
-    articleId: string;
-    storyId: string;
-    isPrimary: boolean;
-  }[] = [];
-
-  for (const cluster of validClusters) {
-    let mergedStoryId: string | null = null;
-
-    // Pick the story with the MOST shared entities above threshold, not the
-    // first one to cross it. Avoids grabbing an unrelated story that happens
-    // to share the minimum count earlier in iteration order.
-    let bestShared = CROSS_CYCLE_NER_THRESHOLD - 1;
-    for (const [storyId, storyEntities] of recentStoriesEntities) {
-      const shared = [...cluster.entities].filter((e) =>
-        storyEntities.has(e)
-      ).length;
-      if (shared > bestShared) {
-        bestShared = shared;
-        mergedStoryId = storyId;
-      }
+  const assignments: { articleId: string; storyId: string; isPrimary: boolean }[] = [];
+  const assign = (storyId: string, ids: string[]) => {
+    const seen = primarySources.get(storyId) ?? new Set<string>();
+    primarySources.set(storyId, seen);
+    // The earliest article of each outlet is its primary one in the story.
+    for (const id of [...ids].sort((x, y) => docById.get(x)!.publishedAt - docById.get(y)!.publishedAt)) {
+      const source = docById.get(id)!.sourceId;
+      const isPrimary = !seen.has(source);
+      if (isPrimary) seen.add(source);
+      assignments.push({ articleId: id, storyId, isPrimary });
     }
+  };
 
-    if (!mergedStoryId) {
-      const headline = cluster.articles[0].title.slice(0, 120);
-      const firstPublished = cluster.articles.reduce(
-        (earliest, article) =>
-          article.published_at < earliest ? article.published_at : earliest,
-        cluster.articles[0].published_at
-      );
-      const { rows: [newStory] } = await pool.query(
-        `INSERT INTO stories (title, cycle_id, first_published_at, last_updated_at, topic_tags)
-         VALUES ($1, $2, $3, now(), $4) RETURNING id`,
-        [headline, cycleId, firstPublished, topicTags(headline, ...cluster.articles.slice(0, 5).map((a) => a.title))]
-      );
-      mergedStoryId = newStory.id;
-      newStoryIds.push(newStory.id);
-    } else {
-      await pool.query("UPDATE stories SET last_updated_at = now() WHERE id = $1", [mergedStoryId]);
+  let mergedIntoExisting = 0;
+  for (const ids of clusters) {
+    const center = centroid(ids.map(vectorOf));
+    const names = new Set(ids.flatMap((id) => namesOf.get(id) ?? []));
+    const at = Math.max(...ids.map((id) => docById.get(id)!.publishedAt));
+    const match = bestStory(center, names, at, profiles);
+    if (match) {
+      mergedIntoExisting++;
+      await pool.query("UPDATE stories SET last_updated_at = now() WHERE id = $1", [match.id]);
+      assign(match.id, ids);
+      continue;
     }
-
-    const sourcesSeen = new Set<string>(primarySources.get(mergedStoryId) ?? []);
-    if (!primarySources.has(mergedStoryId)) primarySources.set(mergedStoryId, sourcesSeen);
-    for (const article of cluster.articles) {
-      const isPrimary = !sourcesSeen.has(article.source_id);
-      if (isPrimary) {
-        sourcesSeen.add(article.source_id);
-      }
-      assignments.push({
-        articleId: article.id,
-        storyId: mergedStoryId,
-        isPrimary,
-      });
-    }
-  }
-
-  // Lone articles: attach each to the best-matching recent story instead of leaving it orphaned.
-  const attached = new Set<string>();
-  if (singletonIds.length > 0) {
-    const { rows: storyDocs } = await pool.query(
-      `SELECT s.id, s.title, array_agg(a.title) AS titles
-         FROM stories s JOIN articles a ON a.story_id = s.id
-        WHERE s.last_updated_at >= $1
-        GROUP BY s.id, s.title`,
-      [new Date(Date.now() - CROSS_CYCLE_HOURS * 60 * 60 * 1000).toISOString()]
+    // A new story, named after its most typical article.
+    const lead = docById.get(medoid(ids, vectorOf))!;
+    const headline = lead.title.slice(0, 120);
+    const firstPublished = new Date(Math.min(...ids.map((id) => docById.get(id)!.publishedAt))).toISOString();
+    const { rows: [story] } = await pool.query(
+      `INSERT INTO stories (title, cycle_id, first_published_at, last_updated_at, topic_tags)
+       VALUES ($1, $2, $3, now(), $4) RETURNING id`,
+      [headline, cycleId, firstPublished, topicTags(headline, ...ids.slice(0, 5).map((id) => docById.get(id)!.title))]
     );
-    if (storyDocs.length > 0) {
-      const singles = articles.filter((a) => singletonIds.includes(a.id));
-      const docs: ClusterArticle[] = storyDocs.map((d) => ({
-        id: `story:${d.id}`,
-        title: [d.title, ...d.titles].join(" "),
-        summary: null,
-        published_at: "",
-        source_id: "",
-      }));
-      const vectors = computeTFIDF([...singles, ...docs]);
-      const docNorms = docs.map((d) => vectorNorm(vectors.get(d.id)!));
-      const docEntities = docs.map((d) => new Set(extractEntities(d.title)));
-
-      for (const single of singles) {
-        const v = vectors.get(single.id)!;
-        const n = vectorNorm(v);
-        const ents = entitiesMap.get(single.id) ?? [];
-        let best = -1;
-        let bestSim = SINGLETON_ATTACH_SIMILARITY;
-        for (let i = 0; i < docs.length; i++) {
-          const sim = cosineWithNorms(v, n, vectors.get(docs[i].id)!, docNorms[i]);
-          if (sim > bestSim && ents.some((e) => docEntities[i].has(e))) {
-            bestSim = sim;
-            best = i;
-          }
-        }
-        if (best < 0) continue;
-        const storyId = storyDocs[best].id;
-        const seen = primarySources.get(storyId) ?? new Set<string>();
-        primarySources.set(storyId, seen);
-        const isPrimary = !seen.has(single.source_id);
-        if (isPrimary) seen.add(single.source_id);
-        assignments.push({ articleId: single.id, storyId, isPrimary });
-        attached.add(single.id);
-      }
-    }
+    newStoryIds.push(story.id);
+    profiles.push({ id: story.id, center, names, lastAt: at });
+    assign(story.id, ids);
   }
+
+  // 3. Lone articles join an existing story only when they are close to its centre and share a name with it.
+  const attached = new Set<string>();
+  for (const id of singletons) {
+    const doc = docById.get(id)!;
+    const match = bestStory(vectorOf(id), new Set(namesOf.get(id) ?? []), doc.publishedAt, profiles);
+    if (!match) continue;
+    assign(match.id, [id]);
+    attached.add(id);
+  }
+
+  // 4. Articles that did not belong to their story leave it; each outlet keeps one primary article per story.
+  if (detached.length > 0) {
+    await pool.query(
+      "UPDATE articles SET story_id = NULL, is_primary = false, clustered_at = now() WHERE id = ANY($1::uuid[])",
+      [detached]
+    );
+    const affected = [...new Set(storyArticles.filter((a) => detachedSet.has(a.id)).map((a) => a.story_id))];
+    await pool.query(
+      `UPDATE articles a SET is_primary = true
+         FROM (SELECT DISTINCT ON (story_id, source_id) id FROM articles
+                WHERE story_id = ANY($1::uuid[])
+                ORDER BY story_id, source_id, is_primary DESC, published_at ASC) p
+        WHERE a.id = p.id AND NOT a.is_primary`,
+      [affected]
+    );
+  }
+
+  const entitiesMap = namesOf;
+  const singletonIds = singletons;
+  const validClusters = clusters;
 
   for (const assignmentBatch of batchArray(assignments, BATCH_SIZE)) {
     await Promise.all(
@@ -889,6 +563,8 @@ async function clusterStories(): Promise<{
     articles_assigned: assignments.length,
     singletons: singletonIds.length - attached.size,
     attached_to_existing: attached.size,
+    merged_into_existing: mergedIntoExisting,
+    detached_outliers: detached.length,
   };
 }
 
