@@ -45,9 +45,9 @@ export const THRESHOLDS = {
   /** Most published hours apart for two articles to be linked directly. */
   maxHoursApart: 48,
   /** Joining an existing story: similarity to the story's centre. */
-  story: 0.3,
+  story: 0.36,
   /** Without any shared name, joining an existing story needs a closer match. */
-  storyNoEntity: 0.42,
+  storyNoEntity: 0.46,
 };
 
 const STOPWORDS = new Set([
@@ -434,13 +434,15 @@ export interface StoryProfile {
 /**
  * The existing story a group (or a lone article) belongs to, if any: its centre must be close to the story's centre,
  * it must share at least one name with it (or be a much closer match), and the story must have moved in the last
- * two days. Returns the best such story.
+ * two days. Stories in `exclude` are skipped (an article never goes back to a story it was just taken out of).
+ * Returns the best such story.
  */
 export function bestStory(
-  center: Vec, names: Set<string>, at: number, stories: StoryProfile[], t = THRESHOLDS
+  center: Vec, names: Set<string>, at: number, stories: StoryProfile[], t = THRESHOLDS, exclude?: Set<string>
 ): { id: string; similarity: number } | null {
   let best: { id: string; similarity: number } | null = null;
   for (const story of stories) {
+    if (exclude?.has(story.id)) continue;
     if (Math.abs(at - story.lastAt) > t.maxHoursApart * 3600 * 1000) continue;
     const sim = cosine(center, story.center);
     let sharesName = false;

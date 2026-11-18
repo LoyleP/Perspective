@@ -416,8 +416,11 @@ async function clusterStories(): Promise<{
     primarySources.set(a.story_id, set);
   }
 
-  // 2. Group the new articles, with the ones just taken out of a story they did not belong to.
-  for (const a of storyArticles) if (detachedSet.has(a.id)) batchDocs.push(toDoc(a));
+  // 2. Group the new articles, with the ones just taken out of a story they did not belong to (they can join any
+  //    story but that one).
+  const leftStory = new Map<string, string>();
+  for (const a of storyArticles) if (detachedSet.has(a.id)) { batchDocs.push(toDoc(a)); leftStory.set(a.id, a.story_id); }
+  const excludedFor = (ids: string[]) => new Set(ids.map((id) => leftStory.get(id)).filter(Boolean) as string[]);
   const { clusters, singletons } = clusterDocs(batchDocs, vectorizer);
   const docById = new Map(batchDocs.map((d) => [d.id, d]));
 
@@ -440,7 +443,7 @@ async function clusterStories(): Promise<{
     const center = centroid(ids.map(vectorOf));
     const names = new Set(ids.flatMap((id) => namesOf.get(id) ?? []));
     const at = Math.max(...ids.map((id) => docById.get(id)!.publishedAt));
-    const match = bestStory(center, names, at, profiles);
+    const match = bestStory(center, names, at, profiles, undefined, excludedFor(ids));
     if (match) {
       mergedIntoExisting++;
       await pool.query("UPDATE stories SET last_updated_at = now() WHERE id = $1", [match.id]);
@@ -465,7 +468,7 @@ async function clusterStories(): Promise<{
   const attached = new Set<string>();
   for (const id of singletons) {
     const doc = docById.get(id)!;
-    const match = bestStory(vectorOf(id), new Set(namesOf.get(id) ?? []), doc.publishedAt, profiles);
+    const match = bestStory(vectorOf(id), new Set(namesOf.get(id) ?? []), doc.publishedAt, profiles, undefined, excludedFor([id]));
     if (!match) continue;
     assign(match.id, [id]);
     attached.add(id);
@@ -477,6 +480,7 @@ async function clusterStories(): Promise<{
       "UPDATE articles SET story_id = NULL, is_primary = false, clustered_at = now() WHERE id = ANY($1::uuid[])",
       [detached]
     );
+    await renameReshapedStories(byStory, detachedSet, vectorOf);
     const affected = [...new Set(storyArticles.filter((a) => detachedSet.has(a.id)).map((a) => a.story_id))];
     await pool.query(
       `UPDATE articles a SET is_primary = true
@@ -569,6 +573,22 @@ async function clusterStories(): Promise<{
 }
 
 /**
+ * A story that lost a large part of its articles (a third or more) is named again after its most typical remaining
+ * article, and its brief (reworded title and description) is cleared so the next run writes one that matches.
+ */
+async function renameReshapedStories(byStory: Map<string, any[]>, detached: Set<string>, vectorOf: (id: string) => Vec) {
+  for (const [storyId, list] of byStory) {
+    const kept = list.filter((a) => !detached.has(a.id));
+    if (kept.length === list.length || kept.length === 0 || (list.length - kept.length) / list.length < 1 / 3) continue;
+    const lead = kept.find((a) => a.id === medoid(kept.map((k) => k.id), vectorOf))!;
+    await pool.query(
+      "UPDATE stories SET title = $2, brief_v = NULL, brief_title = NULL, dek = NULL WHERE id = $1",
+      [storyId, lead.title.slice(0, 120)]
+    );
+  }
+}
+
+/**
  * Deep cleanup of older stories (the regular run only rechecks the last two days): every story that moved in the
  * last `days` days is checked with the same rule, and the articles that do not belong leave it. They stay without a
  * story if they are too old to be grouped again. Runs weekly, and on demand.
@@ -606,6 +626,9 @@ async function cleanupStories(days: number): Promise<{ stories_checked: number; 
       [batch]
     );
   }
+  const rowsByStory = new Map<string, any[]>();
+  for (const a of rows) rowsByStory.set(a.story_id, [...(rowsByStory.get(a.story_id) ?? []), a]);
+  await renameReshapedStories(rowsByStory, new Set(detached), (id) => vectors.get(id)!);
   if (fixed.length > 0) {
     // Each outlet keeps one primary article per story, and a story's date follows its newest remaining article.
     await pool.query(
