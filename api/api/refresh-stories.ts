@@ -568,6 +568,65 @@ async function clusterStories(): Promise<{
   };
 }
 
+/**
+ * Deep cleanup of older stories (the regular run only rechecks the last two days): every story that moved in the
+ * last `days` days is checked with the same rule, and the articles that do not belong leave it. They stay without a
+ * story if they are too old to be grouped again. Runs weekly, and on demand.
+ */
+async function cleanupStories(days: number): Promise<{ stories_checked: number; stories_fixed: number; articles_detached: number }> {
+  const { rows } = await pool.query(
+    `SELECT a.id, a.title, a.summary, a.published_at, a.source_id, a.story_id
+       FROM articles a JOIN stories s ON s.id = a.story_id
+      WHERE s.last_updated_at >= now() - make_interval(days => $1)`,
+    [days]
+  );
+  const docs: ClusterDoc[] = rows.map((a) => ({
+    id: a.id, title: a.title, summary: a.summary, publishedAt: new Date(a.published_at).getTime(), sourceId: a.source_id,
+  }));
+  const vectorizer = new Vectorizer(docs);
+  const vectors = new Map(docs.map((d) => [d.id, vectorizer.vector(d)]));
+  const docById = new Map(docs.map((d) => [d.id, d]));
+  const byStory = new Map<string, ClusterDoc[]>();
+  for (const a of rows) {
+    const list = byStory.get(a.story_id) ?? [];
+    list.push(docById.get(a.id)!);
+    byStory.set(a.story_id, list);
+  }
+  const detached: string[] = [];
+  const fixed: string[] = [];
+  for (const [storyId, list] of byStory) {
+    const stray = strayArticles(list, vectorizer, (id) => vectors.get(id)!);
+    if (stray.length === 0 || stray.length >= list.length) continue;
+    detached.push(...stray);
+    fixed.push(storyId);
+  }
+  for (const batch of batchArray(detached, 500)) {
+    await pool.query(
+      "UPDATE articles SET story_id = NULL, is_primary = false, clustered_at = now() WHERE id = ANY($1::uuid[])",
+      [batch]
+    );
+  }
+  if (fixed.length > 0) {
+    // Each outlet keeps one primary article per story, and a story's date follows its newest remaining article.
+    await pool.query(
+      `UPDATE articles a SET is_primary = true
+         FROM (SELECT DISTINCT ON (story_id, source_id) id FROM articles
+                WHERE story_id = ANY($1::uuid[])
+                ORDER BY story_id, source_id, is_primary DESC, published_at ASC) p
+        WHERE a.id = p.id AND NOT a.is_primary`,
+      [fixed]
+    );
+    await pool.query(
+      `UPDATE stories s SET last_updated_at = m.latest
+         FROM (SELECT story_id, max(published_at) AS latest FROM articles
+                WHERE story_id = ANY($1::uuid[]) GROUP BY story_id) m
+        WHERE s.id = m.story_id`,
+      [fixed]
+    );
+  }
+  return { stories_checked: byStory.size, stories_fixed: fixed.length, articles_detached: detached.length };
+}
+
 /** Same reading as the app's coverage tag: the side clearly ahead, or "tous les bords". */
 function coverageVerdict(leans: number[]): string {
   if (leans.length < 3) return "Peu de sources";
@@ -586,6 +645,17 @@ async function handle(req: Request): Promise<Response> {
   const secret = process.env.CRON_SECRET;
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
     return new Response("Unauthorized", { status: 401 });
+  }
+  const cleanupDays = Number(new URL(req.url).searchParams.get("cleanup"));
+  if (cleanupDays > 0) {
+    try {
+      const result = await cleanupStories(Math.min(cleanupDays, 90));
+      console.log("story cleanup:", JSON.stringify(result));
+      return new Response(JSON.stringify({ ok: true, cleanup: result }), { status: 200, headers: { "Content-Type": "application/json" } });
+    } catch (err) {
+      console.error("story cleanup failed:", err);
+      return new Response(JSON.stringify({ ok: false, error: String(err) }), { status: 500, headers: { "Content-Type": "application/json" } });
+    }
   }
   const cpuStart = process.cpuUsage();
   const wallStart = Date.now();
