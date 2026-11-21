@@ -443,7 +443,7 @@ private struct DebugMenuView: View {
         Section("API") {
             LabeledContent("Base", value: AppConfig.apiBaseURL.absoluteString)
                 .typeStyle(.meta)
-            ForEach(["health", "feed?limit=1", "sources", "notifications?limit=1"], id: \.self) { path in
+            ForEach(["feed?limit=1", "sources", "notifications?limit=1"], id: \.self) { path in
                 Button {
                     Task { await check(path) }
                 } label: {

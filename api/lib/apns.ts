@@ -42,18 +42,6 @@ export function normalizeKey(raw: string): string {
   return `-----BEGIN PRIVATE KEY-----\n${lines.join("\n")}\n-----END PRIVATE KEY-----\n`;
 }
 
-/** Tells whether a push could be signed, without sending one (for /api/health?apns=1). */
-export function apnsSelfCheck(): { configured: boolean; keyOk: boolean; error?: string } {
-  if (!apnsConfigured()) return { configured: false, keyOk: false };
-  try {
-    cachedJWT = null;
-    providerToken();
-    return { configured: true, keyOk: true };
-  } catch (e) {
-    return { configured: true, keyOk: false, error: String(e instanceof Error ? e.message : e).slice(0, 120) };
-  }
-}
-
 function providerToken(): string {
   const now = Math.floor(Date.now() / 1000);
   if (cachedJWT && now - cachedJWT.at < 40 * 60) return cachedJWT.token;

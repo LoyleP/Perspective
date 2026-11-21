@@ -3,9 +3,6 @@
     "api/refresh-stories.ts": {
       "maxDuration": 300
     },
-    "api/generate-spectrum-summary.ts": {
-      "maxDuration": 60
-    },
     "api/laws.ts": {
       "maxDuration": 300
     }
