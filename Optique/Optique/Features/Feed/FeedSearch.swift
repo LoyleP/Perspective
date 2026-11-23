@@ -59,10 +59,7 @@ struct FeedHeader: View {
                 ZStack {
                     HStack {
                         Button(action: onProfile) {
-                            Image("ProfilePlaceholder")
-                                .resizable().scaledToFill()
-                                .frame(width: 34, height: 34)
-                                .clipShape(Circle())
+                            AccountAvatar(size: 34)
                                 .overlay(Circle().stroke(AppColors.stroke, lineWidth: 1))
                                 .frame(width: side, height: side)
                                 .glassCircle()

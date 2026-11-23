@@ -7,7 +7,7 @@ struct FeedView: View {
     @State private var topic: StoryTopic? = .tout
     @State private var pillsScroll = PillsScroll()
     @State private var search = FeedSearchState()
-    @State private var showsProfile = false
+    @Environment(\.profilePresenter) private var profile
     /// Where the pages are, in pages (1.5 is halfway between the second and the third), so the black pill follows a swipe.
     @State private var pageProgress = PageProgress()
     @State private var deepLinkStory: Story?
@@ -55,10 +55,9 @@ struct FeedView: View {
                 topicTitle: current == .tout ? "Pour toi" : current.rawValue,
                 topicIcon: current == .tout ? nil : current.lucideIcon,
                 scroll: pillsScroll
-            ) { showsProfile = true }
+            ) { profile.isOpen = true }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(isPresented: $showsProfile) { ProfileView() }
         .navigationDestination(for: StoryTopic.self) { topic in
             TopicStoriesView(topic: topic)
         }

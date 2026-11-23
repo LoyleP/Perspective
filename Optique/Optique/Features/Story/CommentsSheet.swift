@@ -372,12 +372,7 @@ struct CommentsSheet: View {
                 .transition(.identity)
             }
             HStack(spacing: AppSpacing.st) {
-                Image("ProfilePlaceholder")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 36, height: 36)
-                    .clipShape(Circle())
-                    .accessibilityHidden(true)
+                AccountAvatar(size: 36)
 
                 HStack(spacing: AppSpacing.s) {
                     TextField("Ajouter un commentaire…", text: $text, axis: .vertical)

@@ -13,6 +13,12 @@ enum AppConfig {
     /// Comments are stored on the device only, so every reader sees an empty thread. Hidden until
     /// there is a backend; flip to `true` to bring the section and the sheet back.
     static let commentsEnabled = true
+    /// Accounts (sign in with Apple, Google or e-mail). Off until the sign-in service is connected; the debug menu can
+    /// preview the flow with a fake service.
+    static let accountsEnabled = false
+    /// The Neon Auth address of the project (the `NEON_AUTH_BASE_URL` value, ending in `/auth`), once Neon Auth is
+    /// enabled. Empty until then: the app uses the debug service in debug builds and none in release.
+    static let neonAuthURL = ""
     /// Opening a story without a written summary used to ask the server to write one. The free Gemini
     /// tier allows ~20 requests a day, so summaries are now written ahead of time by the hourly refresh
     /// (and the cards fall back to each side's headlines until then).

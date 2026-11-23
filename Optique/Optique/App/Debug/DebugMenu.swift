@@ -85,6 +85,7 @@ private final class ShakeDetector {
 private struct DebugMenuView: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AuthStore.self) private var auth: AuthStore?
     @Environment(SessionState.self) private var session
     @Environment(BookmarkStore.self) private var bookmarks
     @Environment(ReadingHistoryStore.self) private var history
@@ -94,6 +95,7 @@ private struct DebugMenuView: View {
     @AppStorage(Fixtures.stateKey) private var forcedState = "normal"
     @AppStorage(DebugRoute.textSizeKey) private var textSize = ""
     @AppStorage(Seance.debugKey) private var seanceMode = ""
+    @AppStorage("debugAccounts") private var debugAccounts = false
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = true
     @AppStorage("lastSeenAlertsAt") private var lastSeenAlertsAt: Double = 0
     @AppStorage("notificationsEnabled") private var notificationsEnabled = false
@@ -175,6 +177,7 @@ private struct DebugMenuView: View {
                 Text("Système").tag("")
                 ForEach(DebugRoute.textSizeNames, id: \.self) { Text($0).tag($0) }
             }
+            Toggle("Comptes (aperçu, faux serveur)", isOn: $debugAccounts)
             Picker("Séance (Lois)", selection: $seanceMode) {
                 Text("Réelle (serveur)").tag("")
                 Text("Aucune").tag("none")
@@ -198,6 +201,20 @@ private struct DebugMenuView: View {
 
     private var flowsSection: some View {
         Section("Lancer un flux ou un écran") {
+            Button {
+                dismiss()
+                Task {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    auth?.showsSheet = true
+                }
+            } label: {
+                Label("Parcours de connexion / création de compte", systemImage: "person.crop.circle")
+            }
+            if auth?.isSignedIn == true {
+                Button { Task { await auth?.signOut() } } label: {
+                    Label("Se déconnecter (test)", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+            }
             launch("Onboarding", "hand.wave", .onboarding)
             launch("Paywall Optique+", "sparkles", .paywall)
             Button {

@@ -8,6 +8,9 @@ struct RootView: View {
     @State private var selectedTab = 0
     @State private var discoverSearchText = ""
     @State private var tabBarState = TabBarState()
+    @State private var auth = AuthStore()
+    @State private var profilePresenter = ProfilePresenter()
+    @State private var profileReady = false
     @State private var navRegistry = NavRegistry()
     /// The tab bar steps aside while the keyboard is up.
     @State private var keyboardVisible = false
@@ -114,10 +117,38 @@ struct RootView: View {
         // Must come before the .environment calls: the debug menu sheet reads those objects,
         // and a sheet only inherits the environment of the view it is attached to.
         .debugMenu()
+        // The profile is a full-screen sheet that comes up from the bottom.
+        .fullScreenCover(isPresented: $profilePresenter.isOpen) {
+            NavigationStack { ProfileView() }
+                .environment(auth)
+                .environment(bookmarks)
+                .environment(readingHistory)
+                .environment(session)
+                .environment(\.profilePresenter, profilePresenter)
+                .environment(\.tabBarState, tabBarState)
+                // The root can't present a sheet while this cover is up, so the cover presents its own.
+                .fullScreenCover(isPresented: Binding(get: { auth.showsSheet && profileReady }, set: { auth.showsSheet = $0 })) {
+                    AccountSheet().environment(auth)
+                }
+        }
+        // The account flow always runs on top of the profile, where the new picture ends up. From anywhere else the
+        // profile opens first, and the flow follows once it is up.
+        .onChange(of: auth.showsSheet) { _, shows in if shows && !profilePresenter.isOpen { profilePresenter.isOpen = true } }
+        .onChange(of: profilePresenter.isOpen) { _, open in
+            if open {
+                Task { try? await Task.sleep(for: .milliseconds(600)); profileReady = profilePresenter.isOpen }
+            } else {
+                profileReady = false
+            }
+        }
+        // A reader who has just saved a story is the best moment to offer an account.
+        .onChange(of: bookmarks.stories.count) { old, new in if new > old { auth.promptAfterSave() } }
         .fullScreenCover(isPresented: $showsWelcomePaywall) {
             PaywallView()
         }
         .environment(session)
+        .environment(auth)
+        .environment(\.profilePresenter, profilePresenter)
         .environment(bookmarks)
         .environment(readingHistory)
         .environment(\.tabBarState, tabBarState)
