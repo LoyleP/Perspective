@@ -8,6 +8,9 @@ struct RootView: View {
     @State private var selectedTab = 0
     @State private var discoverSearchText = ""
     @State private var tabBarState = TabBarState()
+    @State private var auth = AuthStore()
+    @State private var profilePresenter = ProfilePresenter()
+    @State private var profileReady = false
     @State private var navRegistry = NavRegistry()
     /// The tab bar steps aside while the keyboard is up.
     @State private var keyboardVisible = false
@@ -69,6 +72,12 @@ struct RootView: View {
         return latestAlertAt.timeIntervalSince1970 > lastSeenAlertsAt
     }
 
+    /// The bar is for the four main pages: it leaves as soon as a page is pushed on the current tab, and for the keyboard
+    /// or a reader that asks for it.
+    private var barHidden: Bool {
+        tabBarState.isHidden || keyboardVisible || tabBarState.coveredTabs.contains(selectedTab)
+    }
+
     private var tabs: some View {
         ZStack {
             Color.clear
@@ -78,10 +87,10 @@ struct RootView: View {
                         .onChange(of: geo.safeAreaInsets.bottom) { _, new in bottomSafeInset = new }
                 })
                 .ignoresSafeArea(edges: [])
-            tab(0) { NavigationStack { FeedView().background(NavControllerReader(tab: 0, registry: navRegistry)) } }
-            tab(3) { NavigationStack { LawsView(isActive: selectedTab == 3).background(NavControllerReader(tab: 3, registry: navRegistry)) } }
-            tab(1) { NavigationStack { DiscoverView(searchText: $discoverSearchText, focusToken: searchFocusToken).background(NavControllerReader(tab: 1, registry: navRegistry)) } }
-            tab(2) { NavigationStack { AlertesView(isActive: selectedTab == 2).background(NavControllerReader(tab: 2, registry: navRegistry)) } }
+            tab(0) { NavigationStack { FeedView().background(NavControllerReader(tab: 0, registry: navRegistry)).background(RootPresenceReader(tab: 0, state: tabBarState)) } }
+            tab(3) { NavigationStack { LawsView(isActive: selectedTab == 3).background(NavControllerReader(tab: 3, registry: navRegistry)).background(RootPresenceReader(tab: 3, state: tabBarState)) } }
+            tab(1) { NavigationStack { DiscoverView(searchText: $discoverSearchText, focusToken: searchFocusToken).background(NavControllerReader(tab: 1, registry: navRegistry)).background(RootPresenceReader(tab: 1, state: tabBarState)) } }
+            tab(2) { NavigationStack { AlertesView(isActive: selectedTab == 2).background(NavControllerReader(tab: 2, registry: navRegistry)).background(RootPresenceReader(tab: 2, state: tabBarState)) } }
         }
         .overlay(alignment: .bottom) {
             FloatingTabBar(
@@ -98,21 +107,48 @@ struct RootView: View {
             .ignoresSafeArea(.keyboard)
             .ignoresSafeArea(.container, edges: .bottom)
             .scaleEffect(tabBarState.isCompact ? 0.82 : 1, anchor: .bottom)
-            .offset(y: tabBarState.isHidden || keyboardVisible ? 160 : 0)
-            .animation(.layout, value: tabBarState.isHidden)
-            .animation(.layout, value: keyboardVisible)
+            .offset(y: barHidden ? 160 : 0)
+            .animation(.layout, value: barHidden)
             .animation(.layout, value: tabBarState.isCompact)
-            .opacity(tabBarState.isHidden || keyboardVisible ? 0 : 1)
-            .allowsHitTesting(!tabBarState.isHidden && !keyboardVisible)
+            .opacity(barHidden ? 0 : 1)
+            .allowsHitTesting(!barHidden)
         }
         .tint(AppColors.Brand.accent)
         // Must come before the .environment calls: the debug menu sheet reads those objects,
         // and a sheet only inherits the environment of the view it is attached to.
         .debugMenu()
+        // The profile is a full-screen sheet that comes up from the bottom.
+        .fullScreenCover(isPresented: $profilePresenter.isOpen) {
+            NavigationStack { ProfileView() }
+                .environment(auth)
+                .environment(bookmarks)
+                .environment(readingHistory)
+                .environment(session)
+                .environment(\.profilePresenter, profilePresenter)
+                .environment(\.tabBarState, tabBarState)
+                // The root can't present a sheet while this cover is up, so the cover presents its own.
+                .fullScreenCover(isPresented: Binding(get: { auth.showsSheet && profileReady }, set: { auth.showsSheet = $0 })) {
+                    AccountSheet().environment(auth)
+                }
+        }
+        // The account flow always runs on top of the profile, where the new picture ends up. From anywhere else the
+        // profile opens first, and the flow follows once it is up.
+        .onChange(of: auth.showsSheet) { _, shows in if shows && !profilePresenter.isOpen { profilePresenter.isOpen = true } }
+        .onChange(of: profilePresenter.isOpen) { _, open in
+            if open {
+                Task { try? await Task.sleep(for: .milliseconds(600)); profileReady = profilePresenter.isOpen }
+            } else {
+                profileReady = false
+            }
+        }
+        // A reader who has just saved a story is the best moment to offer an account.
+        .onChange(of: bookmarks.stories.count) { old, new in if new > old { auth.promptAfterSave() } }
         .fullScreenCover(isPresented: $showsWelcomePaywall) {
             PaywallView()
         }
         .environment(session)
+        .environment(auth)
+        .environment(\.profilePresenter, profilePresenter)
         .environment(bookmarks)
         .environment(readingHistory)
         .environment(\.tabBarState, tabBarState)

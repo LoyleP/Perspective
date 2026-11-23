@@ -7,6 +7,10 @@ final class LawsViewModel {
     private(set) var checkedAt: Date?
     private(set) var isLoading = false
     private(set) var error: AppError?
+    /// The sitting under the Lois header: next, live or just over. Nil when there is none to show.
+    private(set) var seance: Seance?
+
+    func loadSeance() async { seance = await LawRepository.shared.fetchSeance() }
 
     func load() async {
         guard !isLoading else { return }
@@ -54,6 +58,7 @@ struct LawsView: View {
     @State private var pageProgress: CGFloat?
     @State private var pillsScroll = PillsScroll()
     @State private var search = FeedSearchState(key: "recentLawSearches")
+    @State private var showsSeance = false
     var isActive = true
 
     private static let refreshInterval: Duration = .seconds(300)
@@ -70,7 +75,7 @@ struct LawsView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     ForEach(LawFilter.allCases) { filter in
-                        LawsFilterPage(filter: filter, isCurrent: filter == (position ?? .all), viewModel: viewModel) { selected = $0 }
+                        LawsFilterPage(filter: filter, isCurrent: filter == (position ?? .all), viewModel: viewModel, onOpenSeance: { showsSeance = true }) { selected = $0 }
                             .containerRelativeFrame(.horizontal)
                             .id(filter)
                     }
@@ -88,12 +93,26 @@ struct LawsView: View {
                 selected = law
             }
         }
+        .navigationDestination(isPresented: $showsSeance) { SeanceChannelView(viewModel: viewModel) }
+#if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: Seance.debugChanged)) { _ in
+            Task { await viewModel.loadSeance() }
+        }
+#endif
         .navigationDestination(item: $selected) { law in
             LawDetailView(law: law)
         }
         .onChange(of: position) { _, _ in Haptics.selection() }
         // Loaded once at launch even while another tab is shown, so the first visit is instant.
         .task { await viewModel.load() }
+        // The sitting card follows the sitting: every 30 s while one is live, otherwise every few minutes.
+        .task(id: isActive) {
+            guard isActive else { return }
+            while !Task.isCancelled {
+                await viewModel.loadSeance()
+                try? await Task.sleep(for: .seconds(Seance.pollSeconds(live: viewModel.seance?.state == .live)))
+            }
+        }
         .task(id: isActive) {
             guard isActive else { return }
             while !Task.isCancelled {
@@ -109,12 +128,17 @@ private struct LawsFilterPage: View {
     let filter: LawFilter
     let isCurrent: Bool
     let viewModel: LawsViewModel
+    let onOpenSeance: () -> Void
     let onSelect: (Law) -> Void
     @State private var collapsed: Set<LawSection> = []
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if filter == .all, let seance = viewModel.seance {
+                    SeanceCard(seance: seance, onOpen: onOpenSeance)
+                        .padding(.top, AppSpacing.m)
+                }
                 if let checkedAt = viewModel.checkedAt {
                     Text("Vérifié \(checkedAt.relativeToNowFrench())")
                         .typeStyle(.meta)

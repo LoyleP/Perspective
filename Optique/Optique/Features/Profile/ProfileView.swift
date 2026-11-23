@@ -1,5 +1,6 @@
 import SwiftUI
 import StoreKit
+import PhotosUI
 
 /// The reader's page, built around their own reading spectrum (Letterboxd, Goodreads, Spotify and
 /// Speak patterns): a hero coloured by what they read with three numbers, the plan, an interactive
@@ -9,6 +10,9 @@ struct ProfileView: View {
     @Environment(BookmarkStore.self) private var bookmarks
     @Environment(ReadingHistoryStore.self) private var history
     @Environment(SessionState.self) private var session
+    @Environment(\.profilePresenter) private var presenter
+    @Environment(AuthStore.self) private var auth: AuthStore?
+    @State private var pickedPhoto: PhotosPickerItem?
     @State private var showSettings = false
     @State private var showPaywall = false
     @State private var showManage = false
@@ -26,6 +30,7 @@ struct ProfileView: View {
             VStack(spacing: 0) {
                 hero
                 VStack(alignment: .leading, spacing: AppSpacing.xl) {
+                    AccountCard()
                     if AppConfig.paywallEnabled {
                         PlanCard(
                             isPremium: session.isPremium,
@@ -51,6 +56,12 @@ struct ProfileView: View {
         .appBackButton()
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
+            if presenter.isOpen {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { presenter.isOpen = false } label: { NavIcon("x") }
+                        .accessibilityLabel("Fermer")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: { NavIcon("settings") }
                     .accessibilityLabel("Réglages")
@@ -81,14 +92,37 @@ struct ProfileView: View {
 
     // MARK: - Hero
 
+    /// The picture; a signed-in reader can tap it to change it.
+    @ViewBuilder
+    private var avatar: some View {
+        if let auth, auth.isSignedIn {
+            PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                AccountAvatar(size: 88)
+                    .overlay(alignment: .bottomTrailing) {
+                        LucideIcon("pencil", size: 12)
+                            .foregroundStyle(AppColors.Adaptive.background)
+                            .frame(width: 26, height: 26)
+                            .background(AppColors.Adaptive.textPrimary, in: Circle())
+                            .overlay(Circle().stroke(AppColors.Adaptive.background, lineWidth: 2))
+                    }
+            }
+            .accessibilityLabel("Changer la photo de profil")
+            .onChange(of: pickedPhoto) { _, item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                        await auth.setAvatar(image)
+                    }
+                }
+            }
+        } else {
+            AccountAvatar(size: 88)
+        }
+    }
+
     private var hero: some View {
         VStack(spacing: AppSpacing.st) {
-            Image("ProfilePlaceholder")
-                .resizable()
-                .scaledToFill()
-                .frame(width: 88, height: 88)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(AppColors.stroke, lineWidth: 1))
+            avatar
 
             VStack(spacing: 4) {
                 HStack(spacing: AppSpacing.s) {

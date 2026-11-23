@@ -8,11 +8,7 @@ struct ProfileAvatarButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image("ProfilePlaceholder")
-                .resizable()
-                .scaledToFill()
-                .frame(width: 34, height: 34)
-                .clipShape(Circle())
+            AccountAvatar(size: 34)
                 .overlay(Circle().stroke(AppColors.stroke, lineWidth: 1))
         }
         .accessibilityLabel("Mon Optique")
@@ -27,8 +23,7 @@ struct AppHeader: View {
             NavigationLink { ProfileView() } label: {
                 Color.clear.frame(width: 44, height: 44)
                     .overlay {
-                        Image("ProfilePlaceholder").resizable().scaledToFill()
-                            .frame(width: 34, height: 34).clipShape(Circle())
+                        AccountAvatar(size: 34)
                             .overlay(Circle().stroke(AppColors.stroke, lineWidth: 1))
                     }
                     .contentShape(Rectangle())

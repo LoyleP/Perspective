@@ -16,12 +16,13 @@ import UIKit
 //  enter      0.40 s    spring, no bounce  something arriving (toast, banner, badge, staged content)
 //  exit       0.20 s    ease in            something leaving for good
 //  surface    0.45 s    spring, no bounce  a large surface moving (sheet, onboarding step)
+//  message    0.38 s    spring, 15 % bounce a message arriving in a live channel: rises and grows from its tail corner
 //  emphasis   0.50 s    spring, 22 % bounce the few moments meant to be noticed (first-run tip, onboarding)
 //  data       0.70 s    spring, no bounce  figures and bars settling on their value
 //  fade       0.20 s    ease out          opacity or colour alone
 //
 // Springs are used for anything that moves because a spring can be interrupted and redirected without a
-// jump; curves are kept for opacity and for exits. Bounce is reserved for `emphasis` and `morph`.
+// jump; curves are kept for opacity and for exits. Bounce is reserved for `emphasis`, `morph` and `message`.
 //
 // With Reduce Motion on, every role loses its bounce and its stagger and runs as a short ease, and the
 // `rise` / `pop` transitions become plain fades.
@@ -37,6 +38,7 @@ enum Motion {
     static let standard = 0.3
     static let moderate = 0.35
     static let gentle = 0.4
+    static let message = 0.38
     static let large = 0.45
     static let expressive = 0.5
     static let slow = 0.7
@@ -79,6 +81,8 @@ extension Animation {
     static func surface(velocity: Double) -> Animation {
         Motion.isReduced ? .easeOut(duration: Motion.quick) : .interpolatingSpring(duration: Motion.large, bounce: 0, initialVelocity: velocity)
     }
+    /// A message arriving in a live channel: a light overshoot, like a chat bubble landing.
+    static var message: Animation { Motion.spring(Motion.message, bounce: 0.15) }
     /// The few moments meant to be noticed.
     static var emphasis: Animation { Motion.spring(Motion.expressive, bounce: 0.22) }
     /// Figures and bars settling on their value.
@@ -87,7 +91,27 @@ extension Animation {
     static var fade: Animation { .easeOut(duration: Motion.quick) }
 }
 
+/// A chat message coming in: it starts slightly small and a few points low, anchored on the corner of its tail, and
+/// grows into place while fading in. Only scale, offset and opacity move (never the frame), so the text never reflows.
+private struct MessageArrival: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(active ? 0.86 : 1, anchor: .bottomLeading)
+            .offset(y: active ? 14 : 0)
+            .opacity(active ? 0 : 1)
+    }
+}
+
 extension AnyTransition {
+    /// A message arriving in a live channel. A fade with Reduce Motion.
+    static var message: AnyTransition {
+        Motion.isReduced
+            ? .opacity
+            : .asymmetric(insertion: .modifier(active: MessageArrival(active: true), identity: MessageArrival(active: false)), removal: .opacity)
+    }
+
     /// Comes up from below and fades in; leaves the same way. A fade with Reduce Motion.
     static var rise: AnyTransition {
         Motion.isReduced ? .opacity : .move(edge: .bottom).combined(with: .opacity)

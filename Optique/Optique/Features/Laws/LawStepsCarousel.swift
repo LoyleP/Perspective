@@ -365,7 +365,7 @@ struct LawStepsCarousel: View {
 }
 
 /// Solid coloured status pill with light text (to-do list style): green adopted, red rejected, amber in progress, blue amended.
-private struct StatusTag: View {
+struct StatusTag: View {
     enum Tone { case success, danger, progress, info, neutral }
 
     let text: String
@@ -375,10 +375,10 @@ private struct StatusTag: View {
 
     private var color: Color {
         switch tone {
-        case .success: return Color(light: "22A857", dark: "4ADE80")
-        case .danger: return Color(light: "E04545", dark: "F87171")
-        case .progress: return Color(light: "E08A1E", dark: "FBBF24")
-        case .info: return Color(light: "3B72E8", dark: "60A5FA")
+        case .success: return Color(light: "5E9C77", dark: "78B994")
+        case .danger: return Color(light: "C46A6C", dark: "DC9496")
+        case .progress: return Color(light: "C99A55", dark: "DDB878")
+        case .info: return Color(light: "6B8CC4", dark: "8EAAD8")
         case .neutral: return AppColors.Adaptive.textMeta
         }
     }

@@ -237,11 +237,7 @@ struct StoryDetailView: View {
 
             Button { openComments(typing: true) } label: {
                 HStack(spacing: AppSpacing.st) {
-                    Image("ProfilePlaceholder")
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 36, height: 36)
-                        .clipShape(Circle())
+                    AccountAvatar(size: 36)
                     Text("Ajouter un commentaire…")
                         .typeStyle(.body)
                         .foregroundStyle(AppColors.Adaptive.textMeta)

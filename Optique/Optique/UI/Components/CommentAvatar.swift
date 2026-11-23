@@ -8,9 +8,7 @@ struct CommentAvatar: View {
     var body: some View {
         Group {
             if author == CommentStore.selfName {
-                Image("ProfilePlaceholder")
-                    .resizable()
-                    .scaledToFill()
+                AccountAvatar(size: size)
             } else {
                 ZStack {
                     Circle().fill(AppColors.Adaptive.surfaceElevated)

@@ -7,7 +7,9 @@ struct SettingsView: View {
     @Environment(SessionState.self) private var session
     @Environment(ReadingHistoryStore.self) private var history
     @Environment(BookmarkStore.self) private var bookmarks
+    @Environment(AuthStore.self) private var auth: AuthStore?
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmsAccountDeletion = false
     @AppStorage("notificationsEnabled") private var notificationsEnabled = false
     @AppStorage("preferredTopics") private var preferredTopicsRaw = ""
 
@@ -59,6 +61,14 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                 }
 
+                if let auth, auth.isSignedIn {
+                    group("Compte") {
+                        tapRow("log-out", "Se déconnecter") { Task { await auth.signOut() } }
+                        divider
+                        tapRow("trash-2", "Supprimer mon compte", destructive: true) { confirmsAccountDeletion = true }
+                    }
+                }
+
                 group("Transparence") {
                     tapRow("file-text", "Méthodologie", trailing: AnyView(valueChevron(nil))) { showMethodologie = true }
                     divider
@@ -86,6 +96,12 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.plain)
                     divider
+                    if let auth {
+                        tapRow("user-plus", "Créer un compte temporaire") {
+                            Task { await auth.restartFlowForTesting() }
+                        }
+                        divider
+                    }
                     tapRow("bell-ring", "Tester les notifications") { Task { await testNotifications() } }
                     if !notificationTestMessage.isEmpty {
                         Text(notificationTestMessage)
@@ -122,6 +138,11 @@ struct SettingsView: View {
             Button("Effacer", role: .destructive) { history.reset(); Haptics.warning() }
         } message: {
             Text("Votre historique et votre spectre de lecture seront remis à zéro.")
+        }
+        .confirmationDialog("Supprimer votre compte ?", isPresented: $confirmsAccountDeletion, titleVisibility: .visible) {
+            Button("Supprimer mon compte", role: .destructive) { Task { _ = await auth?.deleteAccount() } }
+        } message: {
+            Text("Votre compte et les données synchronisées seront supprimés. Cette action est définitive.")
         }
         .sheet(isPresented: $showMethodologie) {
             textSheet(title: "Méthodologie", text: methodologieText)
