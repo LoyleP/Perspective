@@ -15,7 +15,7 @@ enum AppConfig {
     static let commentsEnabled = false
     /// Accounts (sign in with Apple, Google or e-mail). Off until the sign-in service is connected; the debug menu can
     /// preview the flow with a fake service.
-    static let accountsEnabled = false
+    static let accountsEnabled = true
     /// The Neon Auth address of the project (the `NEON_AUTH_BASE_URL` value, ending in `/auth`), once Neon Auth is
     /// enabled. Empty until then: the app uses the debug service in debug builds and none in release.
     static let neonAuthURL = ""
