@@ -19,6 +19,7 @@ struct ProfileView: View {
     /// The story being read. Opened from state (not from a link inside a shelf): reading a story
     /// reorders the history, which rebuilt the link that opened it and sent the reader back here.
     @State private var openedStory: Story?
+    @Namespace private var zoom
     @State private var selectedLean: PoliticalLean?
     @State private var countersShown = false
     @AppStorage("profileSince") private var since: Double = 0
@@ -70,6 +71,7 @@ struct ProfileView: View {
         .tint(AppColors.Adaptive.textPrimary)
         .navigationDestination(item: $openedStory) { story in
             StoryDetailView(story: story)
+                .zoomDestination(id: story.id, in: zoom)
         }
         .fullScreenCover(isPresented: $showPaywall) { PaywallView() }
         .manageSubscriptionsSheet(isPresented: $showManage)
@@ -328,6 +330,7 @@ struct ProfileView: View {
                         ForEach(stories.prefix(12)) { story in
                             Button { openedStory = story } label: {
                                 StoryPoster(story: story)
+                                    .zoomSource(id: story.id, in: zoom)
                             }
                             .buttonStyle(CardPressStyle())
                         }
@@ -382,6 +385,7 @@ struct ProfileStoriesView: View {
     @State private var confirmClearHistory = false
     /// Opened from state, as on the profile: the history reorders when a story is read.
     @State private var openedStory: Story?
+    @Namespace private var zoom
 
     enum StoryList: String {
         case saved = "Enregistrés"
@@ -399,6 +403,7 @@ struct ProfileStoriesView: View {
         .background(AppColors.Adaptive.background.ignoresSafeArea())
         .navigationDestination(item: $openedStory) { story in
             StoryDetailView(story: story)
+                .zoomDestination(id: story.id, in: zoom)
         }
         .navigationTitle(list.rawValue)
         .navigationBarTitleDisplayMode(.inline)
@@ -448,6 +453,7 @@ struct ProfileStoriesView: View {
                 ForEach(stories) { story in
                     Button { openedStory = story } label: {
                         StoryRow(story: story)
+                            .zoomSource(id: story.id, in: zoom)
                     }
                     .buttonStyle(CardPressStyle())
                     .contextMenu {

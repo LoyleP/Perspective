@@ -302,6 +302,7 @@ extension View {
 /// Search over the stories (home and Explorer): the recent searches, the themes and the most covered stories, then
 /// headline results while typing.
 struct FeedSearchContent: View {
+    @Namespace private var zoom
     @Bindable var search: FeedSearchState
 
     @State private var viewModel = DiscoverViewModel()
@@ -377,8 +378,10 @@ struct FeedSearchContent: View {
         NavigationLink {
             StoryDetailView(story: story)
                 .onAppear { search.remember(search.text) }
+                .zoomDestination(id: story.id, in: zoom)
         } label: {
             StoryRow(story: story)
+                .zoomSource(id: story.id, in: zoom)
         }
         .buttonStyle(CardPressStyle())
     }

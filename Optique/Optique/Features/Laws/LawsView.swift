@@ -54,6 +54,7 @@ final class LawsViewModel {
 struct LawsView: View {
     @State private var viewModel = LawsViewModel()
     @State private var selected: Law?
+    @Namespace private var zoom
     @State private var position: LawFilter? = .all
     @State private var pageProgress: CGFloat?
     @State private var pillsScroll = PillsScroll()
@@ -75,7 +76,7 @@ struct LawsView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     ForEach(LawFilter.allCases) { filter in
-                        LawsFilterPage(filter: filter, isCurrent: filter == (position ?? .all), viewModel: viewModel, onOpenSeance: { showsSeance = true }) { selected = $0 }
+                        LawsFilterPage(filter: filter, isCurrent: filter == (position ?? .all), viewModel: viewModel, zoom: zoom, onOpenSeance: { showsSeance = true }) { selected = $0 }
                             .containerRelativeFrame(.horizontal)
                             .id(filter)
                     }
@@ -93,7 +94,9 @@ struct LawsView: View {
                 selected = law
             }
         }
-        .navigationDestination(isPresented: $showsSeance) { SeanceChannelView(viewModel: viewModel) }
+        .navigationDestination(isPresented: $showsSeance) {
+            SeanceChannelView(viewModel: viewModel).zoomDestination(id: "seance", in: zoom)
+        }
 #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: Seance.debugChanged)) { _ in
             Task { await viewModel.loadSeance() }
@@ -101,6 +104,7 @@ struct LawsView: View {
 #endif
         .navigationDestination(item: $selected) { law in
             LawDetailView(law: law)
+                .zoomDestination(id: "\(position ?? .all)-\(law.uid)", in: zoom)
         }
         .onChange(of: position) { _, _ in Haptics.selection() }
         // Loaded once at launch even while another tab is shown, so the first visit is instant.
@@ -128,6 +132,8 @@ private struct LawsFilterPage: View {
     let filter: LawFilter
     let isCurrent: Bool
     let viewModel: LawsViewModel
+    /// The laws tab's zoom namespace; ids carry the filter, since a law can sit on several pages at once.
+    let zoom: Namespace.ID
     let onOpenSeance: () -> Void
     let onSelect: (Law) -> Void
     @State private var collapsed: Set<LawSection> = []
@@ -137,6 +143,7 @@ private struct LawsFilterPage: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if filter == .all, let seance = viewModel.seance {
                     SeanceCard(seance: seance, onOpen: onOpenSeance)
+                        .zoomSource(id: "seance", in: zoom)
                         .padding(.top, AppSpacing.m)
                 }
                 if let checkedAt = viewModel.checkedAt {
@@ -185,7 +192,7 @@ private struct LawsFilterPage: View {
             ContentUnavailableView("Aucun texte", lucide: "scroll-text", description: Text("Aucun texte ne correspond à ce filtre pour le moment."))
         } else {
             if let law = featured {
-                Button { onSelect(law) } label: { FeaturedLawCard(law: law) }
+                Button { onSelect(law) } label: { FeaturedLawCard(law: law).zoomSource(id: "\(filter)-\(law.uid)", in: zoom) }
                     .buttonStyle(CardPressStyle())
                     .padding(.top, AppSpacing.m)
             }
@@ -220,7 +227,7 @@ private struct LawsFilterPage: View {
                 if !isCollapsed {
                     VStack(spacing: AppSpacing.s) {
                         ForEach(group.laws) { law in
-                            Button { onSelect(law) } label: { LawRow(law: law) }
+                            Button { onSelect(law) } label: { LawRow(law: law).zoomSource(id: "\(filter)-\(law.uid)", in: zoom) }
                                 .buttonStyle(.plain)
                         }
                     }

@@ -95,10 +95,10 @@ struct RootView: View {
         .overlay(alignment: .bottom) {
             FloatingTabBar(
                 items: [
-                    .init(id: 0, accessibilityLabel: "À la une", icon: "house"),
-                    .init(id: 3, accessibilityLabel: "Lois", icon: "scroll-text"),
-                    .init(id: 1, accessibilityLabel: "Explorer", icon: "search"),
-                    .init(id: 2, accessibilityLabel: hasUnreadAlerts ? "Alertes, nouvelles alertes" : "Alertes",
+                    .init(id: 0, title: "Accueil", accessibilityLabel: "Accueil", icon: "house"),
+                    .init(id: 3, title: "Assemblée", accessibilityLabel: "Assemblée", icon: "scroll-text"),
+                    .init(id: 1, title: "Explorer", accessibilityLabel: "Explorer", icon: "search"),
+                    .init(id: 2, title: "Alertes", accessibilityLabel: hasUnreadAlerts ? "Alertes, nouvelles alertes" : "Alertes",
                           icon: "bell", showsBadge: hasUnreadAlerts)
                 ],
                 selection: $selectedTab,

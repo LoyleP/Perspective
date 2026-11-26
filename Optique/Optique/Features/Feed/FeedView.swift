@@ -445,7 +445,29 @@ struct ZoomID: Hashable {
 
 // MARK: - Zoom transition source
 
+private struct StoryZoomNamespaceKey: EnvironmentKey { static let defaultValue: Namespace.ID? = nil }
+
+extension EnvironmentValues {
+    /// The namespace a stack's story destination zooms from, keyed by the story id, for cards on pages pushed into it.
+    var storyZoomNamespace: Namespace.ID? {
+        get { self[StoryZoomNamespaceKey.self] }
+        set { self[StoryZoomNamespaceKey.self] = newValue }
+    }
+}
+
+private struct StoryZoomSource: ViewModifier {
+    let id: UUID
+    @Environment(\.storyZoomNamespace) private var namespace
+
+    func body(content: Content) -> some View {
+        if let namespace { content.zoomSource(id: id, in: namespace) } else { content }
+    }
+}
+
 extension View {
+    /// A story card opening with the zoom transition of the stack it sits in (see `storyZoomNamespace`).
+    func storyZoomSource(_ id: UUID) -> some View { modifier(StoryZoomSource(id: id)) }
+
     /// Marks the view as the source of the iOS 18 zoom navigation transition.
     @ViewBuilder
     func zoomSource(id: some Hashable, in namespace: Namespace.ID) -> some View {
