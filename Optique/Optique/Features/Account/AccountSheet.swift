@@ -14,9 +14,11 @@ struct AccountSheet: View {
     /// The raw nonce of the Sign in with Apple request in progress.
     @State private var nonce = ""
     /// Stories shown drifting behind the offer, the same backdrop as the introduction.
-    @State private var stories: [Story] = []
+    @State private var stories: [Story] = AccountSheet.cachedStories
+    /// Kept between openings, so the cards are there at once after the first time.
+    private static var cachedStories: [Story] = []
 
-    enum AccountStep: Hashable { case signUp, logIn, code, photo }
+    enum AccountStep: Hashable { case signUp, logIn, photo }
 
     var body: some View {
         ZStack {
@@ -44,7 +46,6 @@ struct AccountSheet: View {
                     switch step {
                     case .signUp: EmailForm(mode: .signUp, path: $path)
                     case .logIn: EmailForm(mode: .logIn, path: $path)
-                    case .code: CodeForm()
                     case .photo: PhotoForm(showsCamera: $showsCamera)
                     }
                 }
@@ -81,13 +82,17 @@ struct AccountSheet: View {
             .overlay {
                 if stories.count >= 3 {
                     MarqueeGrid(items: stories, cardWidth: 270) { OnboardingStoryRow(story: $0) }
+                        .transition(.opacity)
                 } else {
                     RoundedRectangle(cornerRadius: AppRadius.xl)
                         .fill(AppColors.Adaptive.placeholder)
                         .frame(height: 220)
                         .shimmering()
+                        .transition(.opacity)
                 }
             }
+            // The cards fade in over the placeholder instead of popping in.
+            .animation(.easeOut(duration: 0.35), value: stories.count >= 3)
             .clipped()
             .mask {
                 LinearGradient(stops: [
@@ -103,7 +108,11 @@ struct AccountSheet: View {
 
     private func loadStories() async {
         let feed = (try? await StoryRepository.shared.fetchFeed(topic: nil, limit: 30, offset: 0)) ?? []
-        stories = Array(feed.filter { $0.leadImageURL != nil }.prefix(12))
+        let fresh = Array(feed.filter { $0.leadImageURL != nil }.prefix(12))
+        guard !fresh.isEmpty else { return }
+        Self.cachedStories = fresh
+        // Already showing cards: keep them rather than swapping the grid under the reader.
+        if stories.count < 3 { stories = fresh }
     }
 
     private var buttons: some View {
@@ -216,6 +225,40 @@ private struct EmailForm: View {
     }
 
     var body: some View {
+        // The fields scroll and the button rides the keyboard, so the keyboard (and its password suggestions) never
+        // pushes the title up under the back button.
+        ScrollView {
+            form
+                .padding(.horizontal, AppSpacing.m)
+                .padding(.top, AppSpacing.m)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                Task { await submit() }
+            } label: {
+                ZStack {
+                    Text(mode == .signUp ? "S'inscrire" : "Se connecter").opacity(auth.isBusy ? 0 : 1)
+                    if auth.isBusy { ProgressView().tint(.white) }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.optiquePrimary)
+            .disabled(!canSubmit || auth.isBusy)
+            .padding(.horizontal, AppSpacing.m)
+            .padding(.bottom, AppSpacing.s)
+            .background(AppColors.Adaptive.background)
+        }
+        .background(AppColors.Adaptive.background)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            auth.errorMessage = nil
+            focus = .email
+        }
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: AppSpacing.l) {
             Text(mode == .signUp ? "Créer un compte" : "Se connecter")
                 .typeStyle(.display)
@@ -274,42 +317,22 @@ private struct EmailForm: View {
 
             #if DEBUG
             Button("Passer (test)") {
-                if mode == .signUp { auth.skipEmailStep(); path.append(.code) } else { auth.skipSignIn() }
+                auth.skipSignIn()
             }
             .typeStyle(.meta)
             .foregroundStyle(AppColors.Adaptive.textMeta)
             #endif
-
-            Spacer(minLength: 0)
-
-            Button {
-                Task { await submit() }
-            } label: {
-                ZStack {
-                    Text(mode == .signUp ? "S'inscrire" : "Se connecter").opacity(auth.isBusy ? 0 : 1)
-                    if auth.isBusy { ProgressView().tint(.white) }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.optiquePrimary)
-            .disabled(!canSubmit || auth.isBusy)
         }
-        .padding(.horizontal, AppSpacing.m)
-        .padding(.top, AppSpacing.m)
-        .padding(.bottom, AppSpacing.s)
-        .background(AppColors.Adaptive.background)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            auth.errorMessage = nil
-            focus = .email
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func submit() async {
         guard canSubmit else { return }
+        // The keyboard goes down while the request runs, not during the slide to the next screen.
+        focus = nil
         switch mode {
         case .signUp:
-            if await auth.signUp(email: email, password: password) { path.append(.code) }
+            _ = await auth.signUp(email: email, password: password)
         case .logIn:
             if await auth.signIn(email: email, password: password) { dismiss() }
         }
@@ -328,71 +351,6 @@ private struct EmailForm: View {
             LucideIcon(ok ? "circle-check" : "circle-x", size: 14)
                 .foregroundStyle(ok ? Color(light: "5E9C77", dark: "78B994") : AppColors.Adaptive.textMeta)
             Text(text).typeStyle(.meta).foregroundStyle(AppColors.Adaptive.textTertiary)
-        }
-    }
-}
-
-/// The six-digit code sent to the address, to prove it is theirs.
-private struct CodeForm: View {
-    @Environment(AuthStore.self) private var auth
-    @State private var code = ""
-    @State private var cooldown = CodeForm.cooldownSeconds
-    @FocusState private var focused: Bool
-    private static let cooldownSeconds = 30
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.l) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Vérifiez votre e-mail")
-                    .typeStyle(.display)
-                    .foregroundStyle(AppColors.Adaptive.textPrimary)
-                Text("Code envoyé à \(auth.pendingEmail ?? "votre adresse")")
-                    .typeStyle(.body)
-                    .foregroundStyle(AppColors.Adaptive.textTertiary)
-            }
-
-            TextField("0000", text: $code)
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-                .focused($focused)
-                .typeStyle(.screenTitle)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, AppSpacing.m)
-                .frame(height: 64)
-                .background(AppColors.Adaptive.surfaceElevated, in: RoundedRectangle(cornerRadius: AppRadius.xl))
-                .onChange(of: code) { _, new in
-                    code = String(new.filter(\.isNumber).prefix(6))
-                    if code.count == 6 { Task { _ = await auth.verify(code: code) } }
-                }
-
-            Button(cooldown > 0 ? "Renvoyer le code dans \(cooldown) s" : "Renvoyer le code") {
-                Task { if await auth.resendCode() { cooldown = Self.cooldownSeconds } }
-            }
-            .typeStyle(.meta)
-            .foregroundStyle(AppColors.Adaptive.textMeta)
-            .disabled(cooldown > 0 || auth.isBusy)
-
-            #if DEBUG
-            Button("Passer (test)") { auth.skipSignIn() }
-                .typeStyle(.meta)
-                .foregroundStyle(AppColors.Adaptive.textMeta)
-            #endif
-
-            if let message = auth.errorMessage {
-                Text(message).typeStyle(.meta).foregroundStyle(Color(light: "C46A6C", dark: "DC9496"))
-            }
-            if auth.isBusy { ProgressView().frame(maxWidth: .infinity) }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, AppSpacing.m)
-        .padding(.top, AppSpacing.m)
-        .background(AppColors.Adaptive.background)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { auth.errorMessage = nil; focused = true }
-        .task(id: cooldown) {
-            guard cooldown > 0 else { return }
-            try? await Task.sleep(for: .seconds(1))
-            cooldown -= 1
         }
     }
 }
@@ -473,8 +431,10 @@ private struct PhotoForm: View {
 
             Spacer(minLength: 0)
 
-            Button(auth.avatarData == nil ? "Passer" : "Terminer") { auth.finishPhotoStep() }
-                .buttonStyle(.optiquePrimary)
+            Button { auth.finishPhotoStep() } label: {
+                Text(auth.avatarData == nil ? "Passer" : "Terminer").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.optiqueSecondary)
         }
         .padding(.horizontal, AppSpacing.m)
         .padding(.top, AppSpacing.l)

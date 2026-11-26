@@ -28,7 +28,6 @@ nonisolated enum AuthError: LocalizedError, Equatable {
     case invalidCredentials
     case emailTaken
     case weakPassword
-    case invalidCode
     case cancelled
     case network
     case unavailable
@@ -38,7 +37,6 @@ nonisolated enum AuthError: LocalizedError, Equatable {
         case .invalidCredentials: "E-mail ou mot de passe incorrect."
         case .emailTaken: "Un compte existe déjà avec cet e-mail. Connectez-vous."
         case .weakPassword: "Le mot de passe est trop faible."
-        case .invalidCode: "Ce code n'est pas valide ou a expiré."
         case .cancelled: nil
         case .network: "Impossible de se connecter. Vérifiez votre connexion et réessayez."
         case .unavailable: "La connexion n'est pas encore disponible."
@@ -49,11 +47,8 @@ nonisolated enum AuthError: LocalizedError, Equatable {
 /// What the app needs from a sign-in service. One implementation talks to the real service; the debug one answers
 /// without a network so the whole flow can be tried.
 protocol AuthBackend: Sendable {
-    /// Creates the account and sends a verification code to the address.
-    func signUp(email: String, password: String) async throws
-    /// Sends a new verification code.
-    func resendCode(email: String) async throws
-    func verify(email: String, code: String) async throws -> Account
+    /// Creates the account and signs in to it.
+    func signUp(email: String, password: String) async throws -> Account
     func signIn(email: String, password: String) async throws -> Account
     /// `idToken` and `nonce` come from Sign in with Apple; `name` is only given the first time.
     func signInWithApple(idToken: String, nonce: String, name: String?) async throws -> Account
