@@ -99,6 +99,8 @@ actor NeonAuthBackend: AuthBackend {
         var request = URLRequest(url: baseURL.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // The service rejects sign-ups without an Origin; the app has none of its own, so it uses the service's.
+        if let host = baseURL.host() { request.setValue("https://\(host)", forHTTPHeaderField: "Origin") }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await send(request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
