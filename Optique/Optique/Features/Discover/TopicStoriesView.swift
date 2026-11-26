@@ -37,6 +37,7 @@ struct TopicStoriesView: View {
                             StoryRow(story: story)
                         }
                     }
+                    .storyZoomSource(story.id)
                     .buttonStyle(CardPressStyle())
                 }
 

@@ -6,6 +6,7 @@ struct LawDetailView: View {
     let law: Law
     @State private var detail: Law?
     @State private var selectedStory: Story?
+    @Namespace private var zoom
     @State private var showsPath = false
     @State private var follows = LawFollowStore.shared
     @State private var showsNotificationsOff = false
@@ -56,6 +57,7 @@ struct LawDetailView: View {
         }
         .navigationDestination(item: $selectedStory) { story in
             StoryDetailView(story: story)
+                .zoomDestination(id: story.id, in: zoom)
         }
         .onAppear { Analytics.track(.lawOpen, ["law": law.uid]) }
         .task {
@@ -139,7 +141,7 @@ struct LawDetailView: View {
         if let stories = shown.stories, !stories.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(stories) { story in
-                    Button { selectedStory = story } label: { StoryRow(story: story) }
+                    Button { selectedStory = story } label: { StoryRow(story: story).zoomSource(id: story.id, in: zoom) }
                         .buttonStyle(.plain)
                 }
             }

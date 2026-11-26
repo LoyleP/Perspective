@@ -147,7 +147,8 @@ final class AuthStore {
 
     /// Offers the sheet after a reader saves a story, at most three times and never twice within a week.
     func promptAfterSave() {
-        guard isAvailable, !isSignedIn else { return }
+        // No prompt while there is no sign-in service to send the reader to.
+        guard isAvailable, !isSignedIn, !(backend is UnavailableAuthBackend) else { return }
         let defaults = UserDefaults.standard
         guard defaults.integer(forKey: promptCountKey) < 3 else { return }
         let last = defaults.double(forKey: promptKey)

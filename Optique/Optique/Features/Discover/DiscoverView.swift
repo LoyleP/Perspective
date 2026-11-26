@@ -28,7 +28,9 @@ struct DiscoverView: View {
         .refreshable { await viewModel.refresh() }
         .navigationDestination(for: Story.self) { story in
             StoryDetailView(story: story)
+                .zoomDestination(id: story.id, in: transition)
         }
+        .environment(\.storyZoomNamespace, transition)
         .navigationDestination(for: StoryTopic.self) { topic in
             TopicStoriesView(topic: topic)
         }

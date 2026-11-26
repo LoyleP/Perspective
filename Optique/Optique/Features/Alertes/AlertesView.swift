@@ -6,6 +6,7 @@ struct AlertesView: View {
 
     @State private var viewModel = AlertesViewModel()
     @State private var selectedStory: Story?
+    @Namespace private var zoom
     /// False while the tab is in the background; the list reloads each time it becomes active.
     var isActive = true
     @Environment(\.openURL) private var openURL
@@ -29,6 +30,7 @@ struct AlertesView: View {
         .appHeaderToolbar()
         .navigationDestination(item: $selectedStory) { story in
             StoryDetailView(story: story)
+                .zoomDestination(id: story.id, in: zoom)
         }
         // Loaded once at launch even while another tab is shown, so the first visit is instant.
         .task { await viewModel.load() }
@@ -83,7 +85,7 @@ struct AlertesView: View {
             Button {
                 Task { selectedStory = await viewModel.fetchStory(id: storyID) }
             } label: {
-                label
+                label.zoomSource(id: storyID, in: zoom)
             }
             .buttonStyle(CardPressStyle())
         } else {

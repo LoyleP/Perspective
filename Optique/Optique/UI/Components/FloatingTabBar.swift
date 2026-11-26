@@ -1,11 +1,13 @@
 import SwiftUI
 
 /// The app's tab bar: a floating glass capsule, with the selected tab on a darker inner
-/// capsule. Icons only (no labels), larger than the system tab bar's.
+/// capsule. Each icon has its name underneath.
 struct FloatingTabBar: View {
 
     struct Item: Identifiable {
         let id: Int
+        /// The name under the icon.
+        let title: String
         let accessibilityLabel: String
         /// Lucide icon name, or an asset name when `isAsset` is true.
         let icon: String
@@ -26,7 +28,7 @@ struct FloatingTabBar: View {
     static let height: CGFloat = 64 + margin
 
     private let itemHeight: CGFloat = 56
-    private let iconSize: CGFloat = 30
+    private let iconSize: CGFloat = 24
 
     var body: some View {
         HStack(spacing: 0) {
@@ -50,17 +52,26 @@ struct FloatingTabBar: View {
             guard selection != item.id else { return }
             withAnimation(.select) { selection = item.id }
         } label: {
-            icon(for: item, isSelected: isSelected)
-                .overlay(alignment: .topTrailing) {
-                    if item.showsBadge {
-                        Circle()
-                            .fill(AppColors.Adaptive.textPrimary)
-                            .frame(width: 9, height: 9)
-                            .overlay(Circle().stroke(AppColors.Adaptive.background, lineWidth: 2))
-                            .offset(x: 3, y: -2)
-                            .accessibilityHidden(true)
+            VStack(spacing: 3) {
+                icon(for: item, isSelected: isSelected)
+                    .overlay(alignment: .topTrailing) {
+                        if item.showsBadge {
+                            Circle()
+                                .fill(AppColors.Adaptive.textPrimary)
+                                .frame(width: 9, height: 9)
+                                .overlay(Circle().stroke(AppColors.Adaptive.background, lineWidth: 2))
+                                .offset(x: 3, y: -2)
+                                .accessibilityHidden(true)
+                        }
                     }
-                }
+                Text(item.title)
+                    .font(.custom("Geist-SemiBold", size: 11))
+                    .lineLimit(1)
+                    .foregroundStyle(isSelected ? AppColors.Adaptive.textPrimary : AppColors.Adaptive.textPrimary.opacity(0.62))
+            }
+            // Geist's line box leaves more room under the glyphs than above, so the pair sits high; this centres
+            // what is drawn in the capsule.
+            .offset(y: 3)
                 .frame(maxWidth: .infinity)
                 .frame(height: itemHeight)
                 .background {
@@ -119,9 +130,9 @@ struct FloatingTabBar: View {
         AppColors.Adaptive.background.ignoresSafeArea()
         FloatingTabBar(
             items: [
-                .init(id: 0, accessibilityLabel: "À la une", icon: "house"),
-                .init(id: 1, accessibilityLabel: "Explorer", icon: "search"),
-                .init(id: 2, accessibilityLabel: "Alertes", icon: "bell")
+                .init(id: 0, title: "Accueil", accessibilityLabel: "Accueil", icon: "house"),
+                .init(id: 1, title: "Explorer", accessibilityLabel: "Explorer", icon: "search"),
+                .init(id: 2, title: "Alertes", accessibilityLabel: "Alertes", icon: "bell")
             ],
             selection: $selection
         )
