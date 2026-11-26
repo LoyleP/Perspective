@@ -6,8 +6,6 @@ import Foundation
 actor NeonAuthBackend: AuthBackend {
     private let baseURL: URL
     private let session: URLSession
-    /// Kept in memory only between creating an account and entering the code, to sign in once the address is verified.
-    private var pendingPassword: String?
 
     init(baseURL: URL) {
         self.baseURL = baseURL
@@ -20,27 +18,11 @@ actor NeonAuthBackend: AuthBackend {
 
     // MARK: AuthBackend
 
-    func signUp(email: String, password: String) async throws {
+    func signUp(email: String, password: String) async throws -> Account {
         let name = String(email.split(separator: "@").first ?? "")
-        _ = try await post("sign-up/email", ["email": email, "password": password, "name": name])
-        pendingPassword = password
-    }
-
-    func resendCode(email: String) async throws {
-        _ = try await post("email-otp/send-verification-otp", ["email": email, "type": "email-verification"])
-    }
-
-    func verify(email: String, code: String) async throws -> Account {
-        do {
-            _ = try await post("email-otp/verify-email", ["email": email, "otp": code])
-        } catch AuthError.invalidCredentials {
-            throw AuthError.invalidCode
-        }
-        defer { pendingPassword = nil }
-        // Verifying may already have opened the session; otherwise sign in with the password just chosen.
-        if let account = try? await currentAccount(provider: .email) { return account }
-        guard let password = pendingPassword else { throw AuthError.invalidCode }
-        return try await signIn(email: email, password: password)
+        // The address isn't verified for now: the answer carries the new account, and its session cookie is kept.
+        let body = try await post("sign-up/email", ["email": email, "password": password, "name": name])
+        return try account(from: body, provider: .email)
     }
 
     func signIn(email: String, password: String) async throws -> Account {
@@ -145,7 +127,6 @@ actor NeonAuthBackend: AuthBackend {
         switch code {
         case "USER_ALREADY_EXISTS", "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL": return .emailTaken
         case "PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG": return .weakPassword
-        case "INVALID_OTP", "OTP_EXPIRED", "TOO_MANY_ATTEMPTS": return .invalidCode
         case "INVALID_EMAIL_OR_PASSWORD", "EMAIL_NOT_VERIFIED", "INVALID_EMAIL": return .invalidCredentials
         default: break
         }

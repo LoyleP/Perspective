@@ -9,8 +9,6 @@ final class AuthStore {
     private(set) var account: Account?
     private(set) var isBusy = false
     var errorMessage: String?
-    /// The e-mail waiting for its verification code.
-    private(set) var pendingEmail: String?
     /// The sheet that offers to create an account or log in.
     var showsSheet = false
     /// True while the photo step of the sheet is open: the sheet stays up until the reader is done with it.
@@ -57,32 +55,20 @@ final class AuthStore {
     // MARK: Sign in
 
     func signUp(email: String, password: String) async -> Bool {
-        await run { try await self.backend.signUp(email: email, password: password) }
-            .map { _ in pendingEmail = email; return true } ?? false
-    }
-
-    func resendCode() async -> Bool {
-        guard let email = pendingEmail else { return false }
-        return await run({ try await self.backend.resendCode(email: email) }) != nil
-    }
-
-    #if DEBUG
-    /// Test builds: moves past the e-mail and code screens without a real account.
-    func skipEmailStep() { pendingEmail = pendingEmail ?? "test@optique.app" }
-    func skipSignIn() {
-        isChoosingPhoto = true
-        finish(Account(id: "debug", email: pendingEmail ?? "test@optique.app", name: nil, provider: .email))
-    }
-    #endif
-
-    func verify(code: String) async -> Bool {
-        guard let email = pendingEmail else { return false }
-        guard let account = await run({ try await self.backend.verify(email: email, code: code) }) else { return false }
+        guard let account = await run({ try await self.backend.signUp(email: email, password: password) }) else { return false }
         // A new account is offered a picture before the sheet closes.
         isChoosingPhoto = true
         finish(account)
         return true
     }
+
+    #if DEBUG
+    /// Test builds: moves past the e-mail screen without a real account.
+    func skipSignIn() {
+        isChoosingPhoto = true
+        finish(Account(id: "debug", email: "test@optique.app", name: nil, provider: .email))
+    }
+    #endif
 
     func signIn(email: String, password: String) async -> Bool {
         guard let account = await run({ try await self.backend.signIn(email: email, password: password) }) else { return false }
@@ -174,7 +160,6 @@ final class AuthStore {
 
     private func finish(_ account: Account) {
         self.account = account
-        pendingEmail = nil
         errorMessage = nil
         if let data = try? JSONEncoder().encode(account) { UserDefaults.standard.set(data, forKey: accountKey) }
     }
@@ -184,7 +169,6 @@ final class AuthStore {
         avatarData = nil
         isChoosingPhoto = false
         try? FileManager.default.removeItem(at: Self.avatarURL)
-        pendingEmail = nil
         UserDefaults.standard.removeObject(forKey: accountKey)
     }
 
@@ -207,9 +191,7 @@ final class AuthStore {
 
 /// Used by builds where the sign-in service is not connected.
 struct UnavailableAuthBackend: AuthBackend {
-    func signUp(email: String, password: String) async throws { throw AuthError.unavailable }
-    func resendCode(email: String) async throws { throw AuthError.unavailable }
-    func verify(email: String, code: String) async throws -> Account { throw AuthError.unavailable }
+    func signUp(email: String, password: String) async throws -> Account { throw AuthError.unavailable }
     func signIn(email: String, password: String) async throws -> Account { throw AuthError.unavailable }
     func signInWithApple(idToken: String, nonce: String, name: String?) async throws -> Account { throw AuthError.unavailable }
     func signInWithGoogle() async throws -> Account { throw AuthError.unavailable }
@@ -220,21 +202,14 @@ struct UnavailableAuthBackend: AuthBackend {
 }
 
 #if DEBUG
-/// Answers without a network, for trying the flow: any valid e-mail and password work, the verification code is 123456,
-/// and "taken@test.fr" is an address that already has an account.
+/// Answers without a network, for trying the flow: any valid e-mail and password work, and "taken@test.fr" is an
+/// address that already has an account.
 struct MockAuthBackend: AuthBackend {
     private func pause() async { try? await Task.sleep(for: .milliseconds(600)) }
 
-    func signUp(email: String, password: String) async throws {
+    func signUp(email: String, password: String) async throws -> Account {
         await pause()
         if email.lowercased() == "taken@test.fr" { throw AuthError.emailTaken }
-    }
-
-    func resendCode(email: String) async throws { await pause() }
-
-    func verify(email: String, code: String) async throws -> Account {
-        await pause()
-        guard code == "123456" else { throw AuthError.invalidCode }
         return Account(id: "mock-" + email, email: email, name: nil, provider: .email)
     }
 
