@@ -79,8 +79,19 @@ actor NeonAuthBackend: AuthBackend {
         }
     }
 
+    /// Neon Auth has no delete-user endpoint, so Optique's API deletes the account, proven by the session token.
     func deleteAccount() async throws {
-        _ = try await post("delete-user", [:])
+        guard let cookie = HTTPCookieStorage.shared.cookies(for: baseURL)?.first(where: { $0.name.hasSuffix("session_token") }),
+              let token = cookie.value.removingPercentEncoding?.split(separator: ".").first else { throw AuthError.invalidCredentials }
+        var request = URLRequest(url: AppConfig.apiBaseURL.appendingPathComponent("account"))
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (_, response) = try await send(request)
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200..<300: break
+        case 401: throw AuthError.invalidCredentials
+        default: throw AuthError.network
+        }
         await signOut()
     }
 
