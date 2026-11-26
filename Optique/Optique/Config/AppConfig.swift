@@ -18,7 +18,7 @@ enum AppConfig {
     static let accountsEnabled = true
     /// The Neon Auth address of the project (the `NEON_AUTH_BASE_URL` value, ending in `/auth`), once Neon Auth is
     /// enabled. Empty until then: the app uses the debug service in debug builds and none in release.
-    static let neonAuthURL = ""
+    static let neonAuthURL = "https://ep-polished-snow-b7rhvkg6.neonauth.c-13.us-east-1.aws.neon.tech/neondb/auth"
     /// Opening a story without a written summary used to ask the server to write one. The free Gemini
     /// tier allows ~20 requests a day, so summaries are now written ahead of time by the hourly refresh
     /// (and the cards fall back to each side's headlines until then).
