@@ -128,7 +128,7 @@ struct ProfileView: View {
 
             VStack(spacing: 4) {
                 HStack(spacing: AppSpacing.s) {
-                    Text("Lecteur Optique")
+                    Text(auth?.account?.name ?? "Lecteur Optique")
                         .typeStyle(.screenTitle)
                         .foregroundStyle(AppColors.Adaptive.textPrimary)
                     if AppConfig.paywallEnabled && session.isPremium {

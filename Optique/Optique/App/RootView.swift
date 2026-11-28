@@ -130,6 +130,8 @@ struct RootView: View {
                 .fullScreenCover(isPresented: Binding(get: { auth.showsSheet && profileReady }, set: { auth.showsSheet = $0 })) {
                     AccountSheet().environment(auth)
                 }
+                // The profile covers the whole screen, so it carries its own debug button.
+                .debugMenu()
         }
         // The account flow always runs on top of the profile, where the new picture ends up. From anywhere else the
         // profile opens first, and the flow follows once it is up.

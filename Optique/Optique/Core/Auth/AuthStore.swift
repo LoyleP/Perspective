@@ -54,8 +54,9 @@ final class AuthStore {
 
     // MARK: Sign in
 
-    func signUp(email: String, password: String) async -> Bool {
-        guard let account = await run({ try await self.backend.signUp(email: email, password: password) }) else { return false }
+    func signUp(email: String, password: String, name: String) async -> Bool {
+        let name = UsernameRules.clean(name)
+        guard let account = await run({ try await self.backend.signUp(email: email, password: password, name: name) }) else { return false }
         // A new account is offered a picture before the sheet closes.
         isChoosingPhoto = true
         finish(account)
@@ -100,8 +101,13 @@ final class AuthStore {
         try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
         try? data.write(to: Self.avatarURL, options: .atomic)
         avatarData = data
-        try? await backend.updateProfile(imageData: data)
+        // Saved on the account in the background: the picture is already shown, nothing waits for the network.
+        let backend = backend
+        Task.detached { try? await backend.updateProfile(imageData: data) }
     }
+
+    /// Opens the connection to the sign-in service while the reader looks at the options.
+    func warmUp() async { await backend.warmUp() }
 
     func finishPhotoStep() { isChoosingPhoto = false }
 
@@ -191,7 +197,7 @@ final class AuthStore {
 
 /// Used by builds where the sign-in service is not connected.
 struct UnavailableAuthBackend: AuthBackend {
-    func signUp(email: String, password: String) async throws -> Account { throw AuthError.unavailable }
+    func signUp(email: String, password: String, name: String) async throws -> Account { throw AuthError.unavailable }
     func signIn(email: String, password: String) async throws -> Account { throw AuthError.unavailable }
     func signInWithApple(idToken: String, nonce: String, name: String?) async throws -> Account { throw AuthError.unavailable }
     func signInWithGoogle() async throws -> Account { throw AuthError.unavailable }
@@ -207,10 +213,10 @@ struct UnavailableAuthBackend: AuthBackend {
 struct MockAuthBackend: AuthBackend {
     private func pause() async { try? await Task.sleep(for: .milliseconds(600)) }
 
-    func signUp(email: String, password: String) async throws -> Account {
+    func signUp(email: String, password: String, name: String) async throws -> Account {
         await pause()
         if email.lowercased() == "taken@test.fr" { throw AuthError.emailTaken }
-        return Account(id: "mock-" + email, email: email, name: nil, provider: .email)
+        return Account(id: "mock-" + email, email: email, name: name, provider: .email)
     }
 
     func signIn(email: String, password: String) async throws -> Account {
