@@ -123,6 +123,7 @@ struct AccountSheet: View {
 
     private var buttons: some View {
         VStack(spacing: AppSpacing.s) {
+            if AppConfig.socialSignInEnabled {
             // Drawn like the other buttons (Apple's own button sets its text size from its height), with Apple's logo.
             Button {
                 Task { await signInWithApple() }
@@ -149,6 +150,7 @@ struct AccountSheet: View {
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.optiqueSecondary)
+            }
 
             Button {
                 path.append(.email)
@@ -159,7 +161,8 @@ struct AccountSheet: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.optiqueSecondary)
+            // The main button when it is the only way in.
+            .buttonStyle(AppConfig.socialSignInEnabled ? .optiqueSecondary : .optiquePrimary)
 
             Button("J'ai déjà un compte") { path.append(.logIn) }
                 .typeStyle(.ui)
