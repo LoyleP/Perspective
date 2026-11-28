@@ -18,8 +18,7 @@ actor NeonAuthBackend: AuthBackend {
 
     // MARK: AuthBackend
 
-    func signUp(email: String, password: String) async throws -> Account {
-        let name = String(email.split(separator: "@").first ?? "")
+    func signUp(email: String, password: String, name: String) async throws -> Account {
         // The address isn't verified for now: the answer carries the new account, and its session cookie is kept.
         let body = try await post("sign-up/email", ["email": email, "password": password, "name": name])
         return try account(from: body, provider: .email)
@@ -48,6 +47,10 @@ actor NeonAuthBackend: AuthBackend {
     func sendPasswordReset(email: String) async throws {
         // Neon sends a link that opens a web page; there is no page for it yet.
         throw AuthError.unavailable
+    }
+
+    func warmUp() async {
+        _ = try? await session.data(from: baseURL.appendingPathComponent("ok"))
     }
 
     func updateProfile(imageData: Data) async throws {

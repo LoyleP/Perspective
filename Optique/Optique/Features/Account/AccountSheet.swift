@@ -18,7 +18,8 @@ struct AccountSheet: View {
     /// Kept between openings, so the cards are there at once after the first time.
     private static var cachedStories: [Story] = []
 
-    enum AccountStep: Hashable { case signUp, logIn, photo }
+    enum AccountStep: Hashable { case email, password, username, logIn, photo }
+    @State private var draft = SignUpDraft()
 
     var body: some View {
         ZStack {
@@ -34,7 +35,10 @@ struct AccountSheet: View {
                     .padding(.bottom, AppSpacing.s)
                 }
                 .background(AppColors.Adaptive.background)
+                // The next screen's keyboard must not push these buttons up while it slides in.
+                .ignoresSafeArea(.keyboard)
                 .task { await loadStories() }
+                .task { await auth.warmUp() }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbar {
@@ -44,8 +48,10 @@ struct AccountSheet: View {
                 }
                 .navigationDestination(for: AccountStep.self) { step in
                     switch step {
-                    case .signUp: EmailForm(mode: .signUp, path: $path)
-                    case .logIn: EmailForm(mode: .logIn, path: $path)
+                    case .email: SignUpEmailStep(draft: draft, path: $path)
+                    case .password: SignUpPasswordStep(draft: draft, path: $path)
+                    case .username: SignUpUsernameStep(draft: draft, path: $path)
+                    case .logIn: LogInStep()
                     case .photo: PhotoForm(showsCamera: $showsCamera)
                     }
                 }
@@ -145,7 +151,7 @@ struct AccountSheet: View {
             .buttonStyle(.optiqueSecondary)
 
             Button {
-                path.append(.signUp)
+                path.append(.email)
             } label: {
                 HStack(spacing: AppSpacing.s) {
                     LucideIcon("mail", size: 18)
@@ -202,159 +208,6 @@ struct AccountSheet: View {
     }
 }
 
-// MARK: - E-mail
-
-/// E-mail and password, to create an account or to log in.
-private struct EmailForm: View {
-    enum Mode { case signUp, logIn }
-
-    let mode: Mode
-    @Binding var path: [AccountSheet.AccountStep]
-    @Environment(AuthStore.self) private var auth
-    @Environment(\.dismiss) private var dismiss
-    @State private var email = ""
-    @State private var password = ""
-    @State private var showsPassword = false
-    @State private var resetSent = false
-    @FocusState private var focus: Field?
-
-    private enum Field { case email, password }
-
-    private var canSubmit: Bool {
-        EmailRules.isValid(email) && (mode == .logIn ? !password.isEmpty : PasswordRules.isValid(password))
-    }
-
-    var body: some View {
-        // The fields scroll and the button rides the keyboard, so the keyboard (and its password suggestions) never
-        // pushes the title up under the back button.
-        ScrollView {
-            form
-                .padding(.horizontal, AppSpacing.m)
-                .padding(.top, AppSpacing.m)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
-            Button {
-                Task { await submit() }
-            } label: {
-                ZStack {
-                    Text(mode == .signUp ? "S'inscrire" : "Se connecter").opacity(auth.isBusy ? 0 : 1)
-                    if auth.isBusy { ProgressView().tint(.white) }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.optiquePrimary)
-            .disabled(!canSubmit || auth.isBusy)
-            .padding(.horizontal, AppSpacing.m)
-            .padding(.bottom, AppSpacing.s)
-            .background(AppColors.Adaptive.background)
-        }
-        .background(AppColors.Adaptive.background)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            auth.errorMessage = nil
-            focus = .email
-        }
-    }
-
-    private var form: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.l) {
-            Text(mode == .signUp ? "Créer un compte" : "Se connecter")
-                .typeStyle(.display)
-                .foregroundStyle(AppColors.Adaptive.textPrimary)
-
-            VStack(spacing: AppSpacing.s) {
-                field {
-                    TextField("Adresse e-mail", text: $email)
-                        .textContentType(.emailAddress)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.next)
-                        .focused($focus, equals: .email)
-                        .onSubmit { focus = .password }
-                }
-                field {
-                    HStack {
-                        Group {
-                            if showsPassword {
-                                TextField("Mot de passe", text: $password)
-                            } else {
-                                SecureField("Mot de passe", text: $password)
-                            }
-                        }
-                        .textContentType(mode == .signUp ? .newPassword : .password)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.go)
-                        .focused($focus, equals: .password)
-                        .onSubmit { Task { await submit() } }
-                        Button(showsPassword ? "Masquer" : "Afficher") { showsPassword.toggle() }
-                            .typeStyle(.metaMedium)
-                            .foregroundStyle(AppColors.Adaptive.textMeta)
-                    }
-                }
-            }
-
-            if mode == .signUp {
-                VStack(alignment: .leading, spacing: 6) {
-                    rule("Au moins 8 caractères", PasswordRules.lengthOK(password))
-                    rule("Des lettres et des chiffres", PasswordRules.mixOK(password))
-                }
-            } else {
-                Button(resetSent ? "E-mail de réinitialisation envoyé" : "Mot de passe oublié ?") {
-                    Task { resetSent = await auth.sendPasswordReset(email: email) }
-                }
-                .typeStyle(.meta)
-                .foregroundStyle(AppColors.Adaptive.textMeta)
-                .disabled(!EmailRules.isValid(email) || resetSent)
-            }
-
-            if let message = auth.errorMessage {
-                Text(message).typeStyle(.meta).foregroundStyle(Color(light: "C46A6C", dark: "DC9496"))
-            }
-
-            #if DEBUG
-            Button("Passer (test)") {
-                auth.skipSignIn()
-            }
-            .typeStyle(.meta)
-            .foregroundStyle(AppColors.Adaptive.textMeta)
-            #endif
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func submit() async {
-        guard canSubmit else { return }
-        // The keyboard goes down while the request runs, not during the slide to the next screen.
-        focus = nil
-        switch mode {
-        case .signUp:
-            _ = await auth.signUp(email: email, password: password)
-        case .logIn:
-            if await auth.signIn(email: email, password: password) { dismiss() }
-        }
-    }
-
-    private func field<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .typeStyle(.ui)
-            .padding(.horizontal, AppSpacing.m)
-            .frame(height: 52)
-            .background(AppColors.Adaptive.surfaceElevated, in: RoundedRectangle(cornerRadius: AppRadius.xl))
-    }
-
-    private func rule(_ text: String, _ ok: Bool) -> some View {
-        HStack(spacing: AppSpacing.s) {
-            LucideIcon(ok ? "circle-check" : "circle-x", size: 14)
-                .foregroundStyle(ok ? Color(light: "5E9C77", dark: "78B994") : AppColors.Adaptive.textMeta)
-            Text(text).typeStyle(.meta).foregroundStyle(AppColors.Adaptive.textTertiary)
-        }
-    }
-}
-
 /// Runs Sign in with Apple and hands back the credential (nil when the reader cancels or it fails).
 @MainActor
 private final class AppleSignIn: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
@@ -402,14 +255,19 @@ private struct PhotoForm: View {
     @Binding var showsCamera: Bool
 
     var body: some View {
-        VStack(spacing: AppSpacing.l) {
-            Text("Ajoutez une photo")
-                .typeStyle(.display)
-                .foregroundStyle(AppColors.Adaptive.textPrimary)
-                .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: AppSpacing.l) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Ajoutez une photo de profil")
+                    .typeStyle(.display)
+                    .foregroundStyle(AppColors.Adaptive.textPrimary)
+                Text("Pour que votre profil vous ressemble. Vous pourrez la changer à tout moment.")
+                    .typeStyle(.body)
+                    .foregroundStyle(AppColors.Adaptive.textTertiary)
+            }
 
             AccountAvatar(size: 160)
-                .padding(.top, AppSpacing.m)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, AppSpacing.m)
 
             Button { showsCamera = true } label: {
                 HStack(spacing: AppSpacing.s) {
@@ -431,13 +289,14 @@ private struct PhotoForm: View {
 
             Spacer(minLength: 0)
 
-            Button { auth.finishPhotoStep() } label: {
-                Text(auth.avatarData == nil ? "Passer" : "Terminer").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.optiqueSecondary)
+            Button(auth.avatarData == nil ? "Passer" : "Terminer") { auth.finishPhotoStep() }
+                .typeStyle(.ui)
+                .foregroundStyle(AppColors.Adaptive.textPrimary)
+                .frame(maxWidth: .infinity, minHeight: 44)
         }
         .padding(.horizontal, AppSpacing.m)
-        .padding(.top, AppSpacing.l)
+        // Same title height as the steps before, which sit under a back button.
+        .padding(.top, AppSpacing.m + 52)
         .padding(.bottom, AppSpacing.s)
         .background(AppColors.Adaptive.background)
         .navigationBarBackButtonHidden()
