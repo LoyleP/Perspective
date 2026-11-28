@@ -18,6 +18,8 @@ enum AppConfig {
     static let accountsEnabled = false
     /// The Neon Auth address of the project (the `NEON_AUTH_BASE_URL` value, ending in `/auth`), once Neon Auth is
     /// enabled. Empty until then: the app uses the debug service in debug builds and none in release.
+    /// Sign in with Apple and Google. Off until both providers are set up in Neon Auth: the buttons would only fail.
+    static let socialSignInEnabled = false
     static let neonAuthURL = ""
     /// Opening a story without a written summary used to ask the server to write one. The free Gemini
     /// tier allows ~20 requests a day, so summaries are now written ahead of time by the hourly refresh
